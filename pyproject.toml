@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "seyf"
+dynamic = ["version"]
+description = "Encrypted backups of your Supabase project, on your own PC."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Said Sarukhanov" }]
+requires-python = ">=3.11"
+dependencies = [
+  "PySide6-Essentials>=6.8",
+  "pyrage>=1.2",
+  "keyring>=25",
+  "httpx>=0.27",
+  "boto3>=1.35",
+  "psycopg[binary]>=3.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+build = ["pyinstaller>=6.20"]
+
+[project.scripts]
+seyf = "seyf.__main__:main"
+
+[project.gui-scripts]
+seyf-app = "seyf.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/seyf"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.hatch.version]
+path = "src/seyf/__init__.py"
