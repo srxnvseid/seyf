@@ -11,18 +11,19 @@ from typing import Any, Callable
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
-from .. import __version__, crypto, engine, person, updates, winsched
+from .. import __version__, crypto, engine, person, restore, updates, winsched
 from ..envfile import setup_form
 from ..files import app_home, read_json, write_atomic, write_json
-from ..projects import Bucket, Project, load_projects, new_project_id, save_project
+from ..projects import Bucket, Project, Secrets, load_projects, new_project_id, save_project
 from ..remote import Remote
-from ..sources import SourceError
-from ..sources.supabase import INCLUDED_TOOLS, SupabaseSource, find_pg_tool
+from ..sources import SourceError, open_source
+from ..sources.postgres import INCLUDED_TOOLS, find_pg_tool, major_of
 from ..vault import Vault
 from ..viewmodel import _backup, describe
 
 log = logging.getLogger("seyf")
 LOCK_AFTER_MS = 10 * 60 * 1000
+GUIDE = "https://github.com/srxnvseid/seyf/blob/main/docs/GUIDE.md"
 DEMO_PASSPHRASE = "demo passphrase"
 
 
@@ -34,6 +35,31 @@ def _region(endpoint: str) -> str:
 
 def _local(url: str) -> Path:
     return Path(QUrl(url).toLocalFile() if url.startswith("file:") else url)
+
+
+class _Typed(Secrets):
+    """Keys that were typed but not saved. Blank ones fall back to the saved ones, if there are any."""
+
+    def __init__(self, saved: Secrets | None):
+        self.saved, self.typed = saved, {}
+
+    def get(self, name: str) -> str:
+        return self.typed.get(name) or (self.saved.get(name) if self.saved else "")
+
+    def set(self, name: str, value: str) -> None:
+        self.typed[name] = value
+
+    def remove(self, name: str) -> None:
+        self.typed.pop(name, None)
+
+
+class _Unsaved(Project):
+    """Looks like a project, but its keys are only in memory."""
+    keys: _Typed
+
+    @property
+    def secrets(self) -> _Typed:
+        return self.keys
 
 
 class Controller(QObject):
@@ -58,6 +84,8 @@ class Controller(QObject):
         self._busy, self._step, self._at, self._of = "", "", 0, 0
         self._identity = ""  # the secret key, only while the vault is unlocked
         self._found: dict[str, Any] | None = None  # one person's data, only while unlocked
+        self._inside: dict[str, dict[str, Any]] = {}  # what each opened backup holds
+        self._restored: dict[str, Any] = {}  # how the last restore went
         self._new_identity = ""  # during setup, until the vault exists
         self._open_vault: Vault | None = None
         self._snaps: dict[str, Any] = {}
@@ -96,6 +124,7 @@ class Controller(QObject):
     unlocked = Property(bool, lambda self: bool(self._identity), notify=unlockedChanged)
     openBackups = Property("QVariantList", lambda self: self._open_list(), notify=unlockedChanged)
     person = Property(str, lambda self: person.summary(self._found) if self._found else "", notify=unlockedChanged)
+    restored = Property("QVariantMap", lambda self: self._restored, notify=unlockedChanged)
     defaultFolder = Property(str, lambda self: str(Path.home() / "Seyf backups"), constant=True)
     version = Property(str, lambda self: __version__, constant=True)
     toolsIncluded = Property(bool, lambda self: bool(INCLUDED_TOOLS) and self.pgDump.startswith(INCLUDED_TOOLS), notify=viewChanged)
@@ -255,19 +284,24 @@ class Controller(QObject):
             self.said.emit("bad", "That file could not be read.")
             return {}
         if not any(found.values()):
-            self.said.emit("bad", "No Supabase settings were found in that file.")
+            self.said.emit("bad", "No database settings were found in that file.")
         return found
 
     def _fill(self, project: Project, form: dict[str, Any]) -> None:
         """Copy form fields onto a project. Secrets go to the credential store, blank ones are left alone."""
         if "at" in form:
             time.fromisoformat(form["at"].strip())  # before anything changes: a bad time must not stay behind
-        for name in ("name", "supabase_url", "pg_bin", "at"):
+        for name in ("name", "kind", "supabase_url", "pg_bin", "at"):
             if name in form:
                 setattr(project, name, form[name].strip())
         for name in ("days", "keep_days", "scheduled"):
             if name in form:
                 setattr(project, name, [int(d) for d in form[name]] if name == "days" else form[name])
+        for name in ("path", "account", "database", "files_folder"):
+            if name in form:
+                project.options.pop(name, None)
+                if value := form[name].strip():
+                    project.options[name] = str(_local(value)) if name in ("path", "files_folder") else value
         for field, prefix in (("copy_to", "copy"), ("media", "media")):
             if field in form:
                 b = form[field]
@@ -279,24 +313,25 @@ class Controller(QObject):
                         project.secrets.remove(f"{prefix}_{part}")
                     elif b.get(part, "").strip():
                         project.secrets.set(f"{prefix}_{part}", b[part].strip())
-        for name in ("service_key", "db_url"):
+        for name in ("service_key", "db_url", "d1_token"):
             if form.get(name, "").strip():
                 project.secrets.set(name, form[name].strip())
 
     @Slot("QVariantMap")
     def testConnection(self, form: dict[str, Any]) -> None:
-        class Unsaved:
-            """Looks like a project, keeps the typed secrets in memory only."""
-            supabase_url, pg_bin, media = form["supabase_url"].strip(), form.get("pg_bin", ""), None
-            secrets = type("Typed", (), {"get": staticmethod(lambda name: form.get(name, "").strip())})
+        """Tries what was typed. In Settings (`saved`) a blank key means the one that is saved already."""
+        saved = self._project if form.get("saved") else None
+        project = _Unsaved(**{**vars(saved), "options": dict(saved.options)}) if saved else _Unsaved("", "", "")
+        project.keys = _Typed(saved.secrets if saved else None)
+        self._fill(project, {k: v for k, v in form.items() if k != "at"})
 
         def job() -> str:
-            source = SupabaseSource(Unsaved)
+            source = open_source(project)
             try:
                 found = source.check()
             finally:
                 source.close()
-            return f"Connected: {found['database']}, {found['storage']}."
+            return f"Connected: {', '.join(found)}."
 
         self._work("test", job, lambda text: self.tested.emit(True, text), lambda text: self.tested.emit(False, text))
 
@@ -390,22 +425,72 @@ class Controller(QObject):
 
     @Slot()
     def lock(self) -> None:
-        if self._busy in ("open", "export", "person"):
+        if self._busy in ("open", "export", "person", "restore"):
             self._lock_timer.start()
             return
         self._identity, self._open_vault, self._snaps, self._found = "", None, {}, None
+        self._inside, self._restored = {}, {}
         self.unlockedChanged.emit()
+
+    def _pg_restore(self, name: str) -> str:
+        """One that is new enough for this backup."""
+        server = self.lookInside(name).get("server", "")
+        return find_pg_tool("pg_restore", self._project.pg_bin if self._project else "",
+                            major_of(server) if server.startswith("PostgreSQL") else 0)
+
+    @Slot(str, result="QVariantMap")
+    def lookInside(self, name: str) -> dict[str, Any]:
+        """What has to be asked before this backup can be restored."""
+        if name in self._snaps and name not in self._inside:
+            try:
+                self._inside[name] = restore.inside(self._open_vault.read_manifest(self._snaps[name], self._identity))
+            except Exception as exc:
+                log.exception("The list of contents could not be read")
+                self.said.emit("bad", engine.friendly(exc))
+                return {}
+        return self._inside.get(name, {})
+
+    @Slot(str, "QVariantMap")
+    def restoreInto(self, name: str, form: dict[str, Any]) -> None:
+        """Loads the backup into a new, empty database. `restore.py` refuses one that has something in it."""
+        vault, identity, snap = self._open_vault, self._identity, self._snaps[name]
+        pg_bin = self._project.pg_bin if self._project else ""
+        form = {k: str(_local(v)) if k in ("path", "files_folder") and v else v for k, v in form.items()}
+        if bucket := form.get("bucket"):
+            form["bucket"] = {**bucket, "region": _region(bucket["endpoint"])}
+        self._restored = {}
+        self.unlockedChanged.emit()
+
+        def job() -> restore.Restored:
+            return restore.restore(vault, snap, identity, restore.open_database(form, pg_bin), restore.open_files(form), self._progress.emit, pg_bin)
+
+        def then(result: restore.Restored) -> None:
+            title = "Everything is back" if result.ok else "Restored, but not everything matches"
+            self._restored = {"level": "good" if result.ok else "bad", "title": title, "notes": result.notes,
+                              "checks": [{"level": "good" if c.ok else "bad", "name": c.name, "text": c.text} for c in result.checks]}
+            self._lock_timer.start()
+            self.unlockedChanged.emit()
+            self.finished.emit("Restore finished", title + ".")
+
+        def failed(text: str) -> None:
+            self._restored = {"level": "bad", "title": "The restore stopped", "notes": [text], "checks": []}
+            self._lock_timer.start()
+            self.unlockedChanged.emit()
+            self.finished.emit("Restore problem", text)
+
+        self._lock_timer.start()
+        self._work("restore", job, then, failed)
 
     @Slot(str)
     def openEverything(self, name: str) -> None:
         vault, identity, snap = self._open_vault, self._identity, self._snaps[name]
-        tool = "" if self._demo else find_pg_tool("pg_restore", self._project.pg_bin if self._project else "")
+        tool = self._pg_restore(name)
 
         def then(report) -> None:
             if not report.ok:
                 self.said.emit("bad", " ".join(report.problems[:3]))
-            elif tool or self._demo:
-                self.said.emit("good", f"All {report.checked} files open, and the database copy reads to the end.")
+            elif tool or not {"postgres", "supabase"} & set(self.lookInside(name).get("into", [])):
+                self.said.emit("good", f"All {report.checked} files open, and every row of the database can be read.")
             else:
                 self.said.emit("good", f"All {report.checked} files open. pg_restore was not found, so the database copy was only decrypted.")
 
@@ -426,7 +511,7 @@ class Controller(QObject):
     @Slot(str, str)
     def findPerson(self, name: str, query: str) -> None:
         vault, identity, snap = self._open_vault, self._identity, self._snaps[name]
-        tool = find_pg_tool("pg_restore", self._project.pg_bin if self._project else "")
+        tool = self._pg_restore(name)
         self._found = None
         self.unlockedChanged.emit()
 
@@ -458,6 +543,10 @@ class Controller(QObject):
     @Slot(str)
     def showFolder(self, path: str) -> None:
         QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    @Slot()
+    def showGuide(self) -> None:
+        QDesktopServices.openUrl(QUrl(GUIDE))
 
     @Slot()
     def showLogs(self) -> None:
@@ -502,16 +591,9 @@ class Controller(QObject):
             state.data["done"].append(key(slot))
             if i == 4:
                 continue  # the PC was off
-            source = DemoSource(files=40 + i * 2, delay=0)
-            items = list(source.items())
-            stored = [engine._store(vault, item) for item in items]
-            snap = vault.commit(
-                created=slot + timedelta(minutes=2), state="complete", trigger="catch-up" if i == 5 else "scheduled",
-                counts={**source.counts, "rows": source.counts["rows"] - (len(slots) - i) * 37, "files": 40 + i * 2},
-                manifest={"items": [{"kind": it.kind, "name": it.name, "bucket": it.bucket, "object": o.id,
-                                     "size": o.plain_size, "meta": {}} for it, o in zip(items, stored)],
-                          "info": source.info, "counts": source.counts, "missing": []},
-                objects=stored)
+            source = DemoSource(files=40 + i * 2, delay=0, share=0.6 + 0.4 * (i + 1) / len(slots))
+            snap = engine.copy_from(source, "demo", vault, state, "catch-up" if i == 5 else "scheduled",
+                                    slot + timedelta(minutes=2), lambda *_: None)[0]
             state.data["runs"].append({"started": snap.created_at, "finished": snap.created_at, "trigger": snap.trigger,
                                        "result": "complete", "message": "", "problems": [], "snapshot": snap.name})
         state.save()

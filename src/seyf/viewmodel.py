@@ -9,6 +9,9 @@ from .projects import Project, State
 from .schedule import key, plan
 from .vault import Snapshot
 
+KIND_NAMES = {"supabase": "Supabase project", "postgres": "PostgreSQL database", "mysql": "MySQL or MariaDB database", "sqlite": "SQLite database",
+              "d1": "Cloudflare D1 database", "demo": "Demo, made-up data"}
+
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
@@ -50,9 +53,24 @@ def _backup(snap: Snapshot, now: datetime) -> dict[str, Any]:
         "name": snap.name, "when": text[0].upper() + text[1:], "state": snap.state,
         "trigger": {"manual": "Started by you", "scheduled": "On schedule", "catch-up": "Caught up later"}[snap.trigger],
         "size": size(snap.bytes),
-        "contents": f"{plural(c.get('tables', 0), 'table', 'tables')}, {plural(c.get('users', 0), 'user', 'users')}, "
-                    f"{plural(c.get('files', 0), 'file', 'files')}",
+        "contents": ", ".join(plural(c[key], one, many) for key, one, many in (
+            ("tables", "table", "tables"), ("rows", "row", "rows"), ("users", "user", "users"), ("files", "file", "files")) if key in c),
     }
+
+
+def _covered(counts: dict[str, int]) -> list[dict[str, str]]:
+    """What the newest backup holds."""
+    rows = [{"icon": "database", "name": "Database",
+             "value": f"{plural(counts['tables'], 'table', 'tables')}, {plural(counts['rows'], 'row', 'rows')}"}]
+    if "users" in counts:
+        rows.append({"icon": "users", "name": "Users", "value": f"{plural(counts['users'], 'account', 'accounts')}, passwords stay hashed"})
+    if counts["files"]:
+        rows.append({"icon": "file", "name": "Files", "value": plural(counts["files"], "file", "files")})
+    if named := counts.get("links"):
+        gone = counts["links_missing"]
+        rows.append({"icon": "link", "name": "Files named in rows", "value":
+                     f"{number(gone)} of {number(named)} were already gone from your storage" if gone else f"All {number(named)} are in the backup"})
+    return rows
 
 
 def _days(project: Project, state: State, good: list[Snapshot], now: datetime) -> list[dict[str, Any]]:
@@ -106,7 +124,7 @@ def describe(project: Project, now: datetime | None = None) -> dict[str, Any]:
     elif last and last["result"] == "failed":
         status = ("bad", "The last backup failed", f"{last['message']} {made}")
     elif last and last["result"] == "partial":
-        status = ("warn", "The last backup is missing some files", f"{last['message']} The database and users are safe.")
+        status = ("warn", "The last backup is missing some files", f"{last['message']} The database itself is safe.")
     elif not newest:
         status = ("warn", "No backup yet", "Make the first one now. It copies everything, so it takes the longest.")
     elif state.data["losses"]:
@@ -120,16 +138,13 @@ def describe(project: Project, now: datetime | None = None) -> dict[str, Any]:
     counts = newest.counts if newest else {}
     copy = project.copy_to
     return {
-        "id": project.id, "name": project.name, "demo": project.kind == "demo",
+        "id": project.id, "name": project.name, "demo": project.kind == "demo", "kind": project.kind,
+        "about": KIND_NAMES.get(project.kind, ""),
         "status": dict(zip(("level", "title", "detail"), status)),
         "problems": last["problems"] if last and last["result"] == "partial" else [],
         "losses": state.data["losses"],
         "days": _days(project, state, good, now),
-        "covered": [
-            {"icon": "database", "name": "Database", "value": f"{plural(counts['tables'], 'table', 'tables')}, {plural(counts['rows'], 'row', 'rows')}"},
-            {"icon": "users", "name": "Users", "value": f"{plural(counts['users'], 'account', 'accounts')}, passwords stay hashed"},
-            {"icon": "file", "name": "Files", "value": plural(counts["files"], "file", "files")},
-        ] if counts else [],
+        "covered": _covered(counts) if counts else [],
         "places": [
             {"icon": "folder", "name": "This PC", "value": project.vault_path, "set": True},
             {"icon": "cloud", "name": "Cloud copy", "set": bool(copy),
@@ -139,5 +154,6 @@ def describe(project: Project, now: datetime | None = None) -> dict[str, Any]:
         "checked": f"Last checked {when(datetime.fromisoformat(check['at']), now)}." if check else "Each backup is checked when it is made, then once a week.",
         "settings": {"days": project.days, "at": project.at, "scheduled": project.scheduled, "keep_days": project.keep_days,
                      "vault_path": project.vault_path, "pg_bin": project.pg_bin,
+                     "supabase_url": project.supabase_url, **project.options,
                      "copy_to": _place(project.copy_to), "media": _place(project.media)},
     }

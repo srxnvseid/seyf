@@ -3,7 +3,10 @@
 import sys
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_submodules
+
 root = Path(SPECPATH).parent
+sys.path.insert(0, str(root / "src"))
 build = root / "build"
 
 a = Analysis(
@@ -11,7 +14,7 @@ a = Analysis(
     pathex=[str(root / "src")],
     datas=[(str(root / "src/seyf/ui/qml"), "seyf/ui/qml"), (str(root / "LICENSE"), "."),
            (str(root / "docs/THIRD-PARTY.md"), ".")],
-    hiddenimports=["keyring.backends.Windows", "psycopg_binary"],
+    hiddenimports=["keyring.backends.Windows", "psycopg_binary", *collect_submodules("seyf.sources"), *collect_submodules("seyf.targets")],
     excludes=["tkinter", "unittest", "pytest", "PIL", "numpy", "setuptools", "pip"],
 )
 

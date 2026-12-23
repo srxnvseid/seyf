@@ -61,7 +61,7 @@ def _status() -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="seyf", description="Encrypted backups of your Supabase project.")
+    parser = argparse.ArgumentParser(prog="seyf", description="Encrypted backups of your database and files.")
     sub = parser.add_subparsers(dest="command")
     run = sub.add_parser("run", help="make a backup now")
     run.add_argument("--due", action="store_true", help="only the backups that are due (used by Windows)")

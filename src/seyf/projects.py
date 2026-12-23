@@ -48,7 +48,7 @@ class Secrets:
 
 @dataclass
 class Bucket:
-    """An S3-compatible place: Cloudflare R2, AWS S3, Backblaze B2, MinIO."""
+    """An S3-compatible place: Cloudflare R2, Amazon S3, Backblaze B2, Google Cloud Storage, MinIO."""
     endpoint: str = ""
     region: str = "auto"
     names: list[str] = field(default_factory=list)
@@ -60,7 +60,7 @@ class Project:
     id: str
     name: str
     vault_path: str
-    kind: str = "supabase"  # or "demo"
+    kind: str = "supabase"  # one of sources.KINDS
     recipient: str = ""  # public key, pinned here so a swapped vault file is noticed
     supabase_url: str = ""
     days: list[int] = field(default_factory=lambda: [1, 3, 5])
@@ -71,6 +71,7 @@ class Project:
     since: str = ""
     copy_to: Bucket | None = None  # second, off-site copy of the vault
     media: Bucket | None = None  # extra buckets whose files are part of the backup
+    options: dict[str, str] = field(default_factory=dict)  # where the database is, when that is no secret: path, account, ...
 
     def __post_init__(self) -> None:
         self.copy_to = Bucket(**self.copy_to) if isinstance(self.copy_to, dict) else self.copy_to
@@ -111,7 +112,8 @@ class State:
     def __init__(self, project: Project):
         self._runs = project.folder / "state.json"
         self._catalog = project.folder / "catalog.json"
-        self.data: dict[str, Any] = {"done": [], "runs": [], "last_check": None, "tables": {}, "losses": [], **read_json(self._runs, {})}
+        self.data: dict[str, Any] = {"done": [], "runs": [], "last_check": None, "tables": {}, "buckets": {}, "links": [],
+                                     "losses": [], **read_json(self._runs, {})}
         self.catalog: dict[str, dict[str, Any]] = read_json(self._catalog, {})
 
     def save(self) -> None:

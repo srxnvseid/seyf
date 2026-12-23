@@ -10,12 +10,12 @@ SHRUNK_TO = 0.5  # half of the rows or fewer
 SMALL = 20  # below this, changes are normal life
 
 
-def losses(before: dict[str, int], after: dict[str, int]) -> list[str]:
+def losses(before: dict[str, int], after: dict[str, int], unit: str = "rows") -> list[str]:
     found = []
     for table, had in sorted(before.items()):
         if table not in after:
             if had:
-                found.append(f"{table} is gone. It had {had:,} rows.")
+                found.append(f"{table} is gone. It had {had:,} {unit}.")
         elif had >= SMALL and after[table] <= had * SHRUNK_TO:
-            found.append(f"{table} went from {had:,} to {after[table]:,} rows.")
+            found.append(f"{table} went from {had:,} to {after[table]:,} {unit}.")
     return found

@@ -7,6 +7,7 @@ The installed app includes these. Seyf's own code is under the MIT licence.
 | Python | PSF License | https://www.python.org |
 | Qt and PySide6 | LGPL v3 | https://code.qt.io |
 | psycopg | LGPL v3 | https://github.com/psycopg/psycopg |
+| PyMySQL | MIT | https://github.com/PyMySQL/PyMySQL |
 | age, through pyrage | MIT / Apache 2.0 | https://github.com/woodruffw/pyrage |
 | boto3, botocore | Apache 2.0 | https://github.com/boto |
 | httpx, keyring and their helpers | BSD / MIT | https://pypi.org |

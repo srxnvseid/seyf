@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "seyf"
 dynamic = ["version"]
-description = "Encrypted backups of your Supabase project, on your own PC."
+description = "Encrypted backups of your database and its files, on your own PC."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -18,6 +18,7 @@ dependencies = [
   "httpx>=0.27",
   "boto3>=1.35",
   "psycopg[binary]>=3.2",
+  "pymysql>=1.2",
 ]
 
 [project.optional-dependencies]

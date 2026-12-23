@@ -19,17 +19,54 @@ Page {
         else if (done) seyf.said("good", done)
         return !error
     }
-    function loadBuckets() { copy.load(s.copy_to); media.load(s.media) }
+    function loadForms() { copy.load(s.copy_to); media.load(s.media); connection.load(s) }
     readonly property string projectId: seyf.view.id ?? ""
-    onProjectIdChanged: loadBuckets()
-    Component.onCompleted: loadBuckets()
+    onProjectIdChanged: loadForms()
+    Component.onCompleted: loadForms()
     Connections {
         target: root.seyf
         function onCopyTested(ok, text) { root.seyf.said(ok ? "good" : "bad", text) }
+        function onTested(ok, text) { if (root.visible) root.seyf.said(ok ? "good" : "bad", text) }
     }
 
     Body { text: qsTr("Schedule"); font.weight: Font.DemiBold; Layout.bottomMargin: 4; Accessible.role: Accessible.Heading }
     ScheduleCards { form: root.s; onEdited: change => root.save(change) }
+
+    Group { text: qsTr("What is backed up") }
+    Expander {
+        visible: !root.seyf.demo
+        icon: "database"
+        title: root.seyf.view.about ?? ""
+        detail: qsTr("Change the address, password or token, for example after a new password.")
+        DatabaseForm { id: connection; seyf: root.seyf; kind: root.seyf.view.kind ?? "postgres"; saved: true }
+        Row {
+            spacing: 8
+            Button { text: qsTr("Save"); enabled: connection.filled && !root.seyf.busy; onClicked: if (root.save(connection.value(), qsTr("Saved."))) connection.load(root.s) }
+            Button { text: qsTr("Test"); enabled: connection.filled && !root.seyf.busy; onClicked: root.seyf.testConnection(Object.assign({ saved: true }, connection.value())) }
+        }
+    }
+    Expander {
+        icon: "photo"
+        title: qsTr("Files in storage buckets")
+        detail: root.s.media ? qsTr("Included: %1").arg(root.s.media.names) : root.seyf.view.kind === "supabase"
+            ? qsTr("Supabase Storage is always included. Add the R2 or S3 buckets your app also uses.")
+            : qsTr("If your app keeps photos or documents in R2 or S3 buckets, add them to every backup.")
+        Caption { text: qsTr("Keys that can only read are enough."); Layout.fillWidth: true }
+        BucketForm { id: media; several: true }
+        Row {
+            spacing: 8
+            Button { text: qsTr("Save"); enabled: media.filled && !root.seyf.busy; onClicked: if (root.save({ media: media.value() }, qsTr("Saved. The next backup includes them."))) media.load(root.s.media) }
+            Button { visible: !!root.s.media; text: qsTr("Remove"); enabled: !root.seyf.busy; onClicked: { root.save({ media: { names: "" } }, qsTr("Removed. New backups leave them out.")); media.load(null) } }
+        }
+    }
+    Card {
+        icon: "file"
+        path: !!root.s.files_folder
+        title: qsTr("Files in a folder")
+        detail: root.s.files_folder || qsTr("If your app keeps uploaded files in a folder on this PC or network, add it to every backup.")
+        Button { visible: !!root.s.files_folder; text: qsTr("Remove"); enabled: !root.seyf.busy; onClicked: root.save({ files_folder: "" }, qsTr("Removed. New backups leave it out.")) }
+        Button { text: qsTr("Choose folder"); enabled: !root.seyf.busy; onClicked: pickFiles.open() }
+    }
 
     Group { text: qsTr("Places") }
     Card {
@@ -49,18 +86,6 @@ Page {
             Button { text: qsTr("Save"); enabled: copy.filled && !root.seyf.busy; onClicked: if (root.save({ copy_to: copy.value() }, qsTr("Saved. The next backup goes there too."))) copy.load(root.s.copy_to) }
             Button { text: qsTr("Test"); enabled: copy.filled && !root.seyf.busy; onClicked: root.seyf.testCopy(copy.value()) }
             Button { visible: !!root.s.copy_to; text: qsTr("Turn off"); enabled: !root.seyf.busy; onClicked: { root.save({ copy_to: { names: "" } }, qsTr("Turned off. Files already in the cloud stay there.")); copy.load(null) } }
-        }
-    }
-    Expander {
-        icon: "photo"
-        title: qsTr("Files kept outside Supabase")
-        detail: root.s.media ? qsTr("Included: %1").arg(root.s.media.names) : qsTr("If your app keeps photos or documents in its own R2 or S3 buckets, add them to every backup.")
-        Caption { text: qsTr("Keys that can only read are enough."); Layout.fillWidth: true }
-        BucketForm { id: media; several: true }
-        Row {
-            spacing: 8
-            Button { text: qsTr("Save"); enabled: media.filled && !root.seyf.busy; onClicked: if (root.save({ media: media.value() }, qsTr("Saved. The next backup includes them."))) media.load(root.s.media) }
-            Button { visible: !!root.s.media; text: qsTr("Remove"); enabled: !root.seyf.busy; onClicked: { root.save({ media: { names: "" } }, qsTr("Removed. New backups leave them out.")); media.load(null) } }
         }
     }
 
@@ -108,11 +133,12 @@ Page {
     Group { text: qsTr("More") }
     Card {
         icon: "add"
-        title: qsTr("Another Supabase project")
-        detail: qsTr("Each project has its own folder, passphrase and schedule.")
+        title: qsTr("Another database")
+        detail: qsTr("Each one has its own folder, passphrase and schedule.")
         Button { text: qsTr("Add"); onClicked: root.addProject() }
     }
     Card {
+        visible: ["postgres", "supabase"].includes(root.seyf.view.kind)
         icon: "tools"
         path: root.seyf.pgDump !== ""
         title: qsTr("PostgreSQL tools")
@@ -129,7 +155,8 @@ Page {
     Card {
         icon: "info"
         title: qsTr("About Seyf")
-        detail: qsTr("Free and open source under the MIT licence. Uses Qt, psycopg and PostgreSQL.")
+        detail: qsTr("Free and open source under the MIT licence. Uses Qt, psycopg, PyMySQL and PostgreSQL.")
     }
+    FolderDialog { id: pickFiles; onAccepted: root.save({ files_folder: root.seyf.localPath(selectedFolder) }, qsTr("Saved. The next backup includes it.")) }
     FolderDialog { id: pickPg; onAccepted: root.save({ pg_bin: root.seyf.localPath(selectedFolder) }) }
 }

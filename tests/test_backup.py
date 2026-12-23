@@ -26,7 +26,7 @@ def test_backup_opens_with_passphrase_and_recovery_key(project, identity, tmp_pa
     root = Path(project.vault_path)
     assert Vault.unlock(root, PASSPHRASE) == Vault.unlock(root, identity) == identity
     out = engine.export(engine.vault_of(project), outcome.snapshot, identity, tmp_path / "out", lambda *_: None)
-    assert (out / "database.dump").read_bytes().startswith(b"-- demo database")
+    assert b"CREATE TABLE profiles" in (out / "database.sql").read_bytes()
 
 
 def test_wrong_passphrase(project):
@@ -37,7 +37,7 @@ def test_wrong_passphrase(project):
 def test_nothing_readable_in_the_vault(project):
     engine.run_backup(project, manual=True)
     everything = b"".join(p.read_bytes() for p in Path(project.vault_path).rglob("*") if p.is_file())
-    for word in (b"demo database", b"listing-photos", b"photo-00"):
+    for word in (b"CREATE TABLE", b"listing-photos", b"profiles"):
         assert word not in everything
 
 
@@ -45,7 +45,7 @@ def test_unchanged_files_are_stored_once(project):
     engine.run_backup(project, manual=True)
     first = len(objects(project))
     engine.run_backup(project, manual=True)
-    assert len(objects(project)) == first + 2  # only the two database copies are new
+    assert len(objects(project)) == first  # not even the database copy: nothing in it changed
 
 
 def test_damage_is_found_and_repaired(project):
@@ -86,9 +86,7 @@ def test_lost_rows_keep_old_backups_until_accepted(project, monkeypatch):
     monkeypatch.setattr(Vault, "prune", lambda self, *a: pruned.append(1) or ([], []))
 
     def emptied(_):
-        source = DemoSource(files=5, delay=0)
-        source.tables = {"public.orders": 0, "public.products": 412, "auth.users": 41}
-        return source
+        return DemoSource(files=5, delay=0, share=0.2)
 
     monkeypatch.setattr(engine, "open_source", emptied)
     assert engine.run_backup(project, manual=True).losses

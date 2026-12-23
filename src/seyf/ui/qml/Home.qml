@@ -76,7 +76,7 @@ Page {
             Layout.alignment: Qt.AlignTop
             spacing: 4
             Group { text: qsTr("In the newest backup") }
-            Card { visible: !(root.view.covered?.length); icon: "info"; title: qsTr("Nothing yet"); detail: qsTr("Your tables, users and files are listed here after the first backup.") }
+            Card { visible: !(root.view.covered?.length); icon: "info"; title: qsTr("Nothing yet"); detail: qsTr("Your tables, rows and files are listed here after the first backup.") }
             Repeater {
                 model: root.view.covered
                 Card { required property var modelData; icon: modelData.icon; title: modelData.name; detail: modelData.value }

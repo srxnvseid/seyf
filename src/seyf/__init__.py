@@ -1,3 +1,3 @@
-"""Seyf: encrypted backups of a Supabase project, on your own PC."""
+"""Seyf: encrypted backups of a database and its files, on your own PC."""
 
 __version__ = "0.1.0"

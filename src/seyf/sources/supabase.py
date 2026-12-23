@@ -1,34 +1,17 @@
-"""A Supabase project: database, users, Storage files and optional extra S3 buckets.
-
-pg_dump writes into a pipe that goes straight into encryption. The database dump, the
-user dump and the row counts all use one exported snapshot, so they describe one moment.
-"""
+"""A Supabase project: a PostgreSQL database plus the users and files that Supabase keeps in its own schemas."""
 from __future__ import annotations
 
-import io
-import os
-import re
-import shutil
-import subprocess
-import sys
-import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
-from pathlib import Path
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
-import psycopg
 import psycopg.sql
 
-from . import Gone, Item, IterReader, SourceError
-from . import s3 as s3_source
+from . import Gone, Item, IterReader, SourceError, address, files, text_item
+from .postgres import PostgresSource, connect, ident, parse_db_url, schemas_of
 
-# The installed app brings pg_dump, pg_restore and psql along
-INCLUDED_TOOLS = str(Path(sys.executable).parent / "pgsql" / "bin") if getattr(sys, "frozen", False) else ""
-NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 LIST_PAGE = 1000
-EXACT_COUNT_BELOW = 1_000_000
 
 # Created and owned by Supabase; a new project already has them.
 MANAGED_SCHEMAS = {
@@ -44,169 +27,65 @@ AUTH_SKIP = [
 ]
 
 
-def parse_db_url(url: str) -> dict[str, str]:
-    """Split a connection string by hand: urlparse() breaks on passwords that contain [ or ]."""
-    if "://" not in url:
-        raise SourceError("The database address should start with postgresql://")
-    userinfo, _, hostpart = url.split("://", 1)[1].rpartition("@")
-    user, _, password = userinfo.partition(":")
-    hostport, _, path = hostpart.partition("/")
-    host, _, port = hostport.partition(":")
-    if not host or not password:
-        raise SourceError("The database address is missing its host or password.")
-    if "[YOUR-PASSWORD]" in url:
-        raise SourceError("Replace [YOUR-PASSWORD] in the database address with your database password.")
-    if host.startswith("db.") and host.endswith(".supabase.co"):
+def parse_address(url: str) -> address.Address:
+    where = parse_db_url(url)
+    if where.host.startswith("db.") and where.host.endswith(".supabase.co"):
         raise SourceError("This is the direct address, which most home networks cannot reach. In Supabase, open "
                           "Connect and copy the Session pooler address instead.")
-    return {"host": host, "port": port or "5432", "user": unquote(user or "postgres"),
-            "password": unquote(password), "dbname": path.split("?", 1)[0] or "postgres"}
+    if not where.password:
+        raise SourceError("The database address is missing its password.")
+    return where
 
 
-def find_pg_tool(name: str, pg_bin: str = "") -> str:
-    """The folder from settings, the tools that came with Seyf, PATH, then the newest PostgreSQL installation."""
-    exe = f"{name}.exe" if os.name == "nt" else name
-    for folder in filter(None, (pg_bin, INCLUDED_TOOLS)):
-        if (Path(folder) / exe).exists():
-            return str(Path(folder) / exe)
-    if found := shutil.which(name):
-        return found
-    installed = Path(r"C:\Program Files\PostgreSQL").glob(f"*/bin/{exe}")
-    newest = max(installed, key=lambda p: int(re.sub(r"\D", "", p.parts[-3]) or 0), default=None)
-    return str(newest) if newest else ""
+def client(service_key: str) -> httpx.Client:
+    return httpx.Client(headers={"apikey": service_key, "Authorization": f"Bearer {service_key}"},
+                        timeout=httpx.Timeout(60, connect=20), follow_redirects=True)
 
 
-def tool_major(path: str) -> int:
-    out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW)
-    match = re.search(r"(\d+)", out.stdout)
-    return int(match.group(1)) if match else 0
-
-
-def _ident(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
-
-
-class SupabaseSource:
+class SupabaseSource(PostgresSource):
     def __init__(self, project):
-        self.project = project
-        secret = project.secrets
-        self.db = parse_db_url(secret.get("db_url"))
+        super().__init__(project)
+        self.where = parse_address(project.secrets.get("db_url"))
         self.url = project.supabase_url.rstrip("/")
-        service_key = secret.get("service_key")
-        self.http = httpx.Client(headers={"apikey": service_key, "Authorization": f"Bearer {service_key}"},
-                                 timeout=httpx.Timeout(60, connect=20), follow_redirects=True)
-        self.info: dict = {"project": (urlparse(self.url).hostname or "").split(".")[0]}
-        self.counts: dict[str, int] = {}
-        self.tables: dict[str, int] = {}
-        self.conn: psycopg.Connection | None = None
+        self.http = client(project.secrets.get("service_key"))
+        self.info = {"project": (urlparse(self.url).hostname or "").split(".")[0]}
+        self._owners: dict[tuple[str, str], str] = {}
 
     def close(self) -> None:
         self.http.close()
-        self._close_db()
+        super().close()
 
-    def _close_db(self) -> None:
-        if self.conn:
-            self.conn.close()
-            self.conn = None
-
-    # ------------------------------------------------------------ connection test
-
-    def _connect(self) -> psycopg.Connection:
-        try:
-            return psycopg.connect(**self.db, sslmode="require", connect_timeout=20, application_name="seyf")
-        except psycopg.OperationalError as exc:
-            text = str(exc).replace(self.db["password"], "***").strip()
-            if "password authentication failed" in text:
-                raise SourceError("The database refused the password.") from exc
-            raise SourceError("The database could not be reached. Check your internet connection and the database "
-                              f"address. ({text.splitlines()[0]})") from exc
-
-    def check(self) -> dict[str, str]:
-        """Try everything a backup needs. Raises SourceError with the first problem."""
-        with self._connect() as conn:
+    def check(self) -> list[str]:
+        with connect(self.where) as conn:
             server = conn.execute("show server_version").fetchone()[0]
         self._pg_dump_for(server)
-        buckets = self._buckets()
-        return {"database": f"PostgreSQL {server}", "storage": f"{len(buckets)} buckets"}
-
-    def _pg_dump_for(self, server: str) -> str:
-        major = int(server.split(".")[0])
-        tool = find_pg_tool("pg_dump", self.project.pg_bin)
-        if not tool:
-            raise SourceError(f"pg_dump was not found. Install the PostgreSQL {major} command line tools, or choose "
-                              "their folder in Settings.")
-        if (have := tool_major(tool)) < major:
-            raise SourceError(f"Your database is PostgreSQL {major} but pg_dump is version {have}. "
-                              f"Install the PostgreSQL {major} tools.")
-        return tool
+        return [f"PostgreSQL {server.split(' ')[0]}", f"{len(self._buckets())} Storage buckets", *files.check(self.project)]
 
     # ------------------------------------------------------------ items
 
     def items(self) -> Iterator[Item]:
-        self.conn = self._connect()
-        self.conn.execute("set transaction isolation level repeatable read, read only")
-        server = self.conn.execute("show server_version").fetchone()[0]
-        self.info["server"] = server
-        tool = self._pg_dump_for(server)
-        snapshot = self.conn.execute("select pg_export_snapshot()").fetchone()[0]
-        schemas = [r[0] for r in self.conn.execute(
-            r"select nspname from pg_namespace where nspname not like 'pg\_%' order by 1") if r[0] not in MANAGED_SCHEMAS]
-        self.info["schemas"] = schemas
-        self._count(schemas)
+        yield from self._database()
+        self._close_db()  # do not hold a transaction open while files download
+        yield from self._storage()
+        yield from files.items(self.project)
 
-        base = [tool, "--format=custom", "--no-password", f"--snapshot={snapshot}"]
-        yield Item("database", "database.dump", self._dump([*base, *[f"--schema={_ident(s)}" for s in schemas]]))
+    def _database(self) -> Iterator[Item]:
+        base = self._begin()
+        schemas = schemas_of(self.conn, without=MANAGED_SCHEMAS)
+        self._study(schemas)
+        users = self.conn.execute("select count(*) from auth.users").fetchone()[0]
+        self.counts["users"] = self.tables["auth.users"] = users
+        # Access rules often ask who uploaded a file, and only the database knows
+        self._owners = {(b, n): o for b, n, o in self.conn.execute(
+            "select bucket_id, name, owner_id from storage.objects where owner_id is not null")}
+
+        yield Item("database", "database.dump", self._dump([*base, *[f"--schema={ident(s)}" for s in schemas]]),
+                   meta={"format": "postgres"})
         yield Item("auth", "auth.dump", self._dump(
-            [*base, "--data-only", "--schema=auth", *[f"--exclude-table=auth.{t}" for t in AUTH_SKIP]]))
+            [*base, "--data-only", "--schema=auth", *[f"--exclude-table=auth.{t}" for t in AUTH_SKIP]]), meta={"format": "postgres"})
         for name, text in (("extensions.sql", self._extensions()), ("after.sql", self._after(schemas)),
                            ("cron.sql", self._cron())):
-            yield Item("sql", name, _text(text))
-        self._close_db()  # do not hold a transaction open while files download
-
-        yield from self._storage()
-        if self.project.media:
-            secret = self.project.secrets
-            s3 = s3_source.client(self.project.media, secret.get("media_key_id"), secret.get("media_secret"))
-            for name in self.project.media.names:
-                yield from s3_source.bucket_items(s3, name)
-
-    def _dump(self, args: list[str]):
-        env = {**os.environ, "PGHOST": self.db["host"], "PGPORT": self.db["port"], "PGUSER": self.db["user"],
-               "PGPASSWORD": self.db["password"], "PGDATABASE": self.db["dbname"], "PGSSLMODE": "require",
-               "PGCONNECT_TIMEOUT": "20", "PGAPPNAME": "seyf"}
-
-        @contextmanager
-        def opened():
-            # stderr goes to a file: an unread pipe could fill up and freeze pg_dump
-            with tempfile.TemporaryFile() as errors:
-                proc = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
-                                        creationflags=NO_WINDOW)
-                try:
-                    yield proc.stdout
-                    code = proc.wait(timeout=120)
-                finally:
-                    if proc.poll() is None:
-                        proc.kill()
-                    proc.stdout.close()
-                    proc.wait()
-                if code:
-                    errors.seek(0)
-                    text = errors.read().decode(errors="replace").replace(self.db["password"], "***").strip()
-                    raise SourceError(f"pg_dump stopped: {text[-600:] or f'exit code {code}'}")
-
-        return opened
-
-    def _count(self, schemas: list[str]) -> None:
-        tables = self.conn.execute(
-            "select n.nspname, c.relname, c.reltuples::bigint from pg_class c join pg_namespace n "
-            "on n.oid = c.relnamespace where c.relkind = 'r' and n.nspname = any(%s)", (schemas,)).fetchall()
-        per_table = {}
-        for schema, table, estimate in tables:
-            per_table[f"{schema}.{table}"] = estimate if estimate >= EXACT_COUNT_BELOW else self.conn.execute(
-                psycopg.sql.SQL("select count(*) from {}").format(psycopg.sql.Identifier(schema, table))).fetchone()[0]
-        users = self.conn.execute("select count(*) from auth.users").fetchone()[0]
-        self.counts = {"tables": len(tables), "rows": sum(per_table.values()), "users": users}
-        self.tables = {**per_table, "auth.users": users}
+            yield text_item("sql", name, text)
 
     # ------------------------------------------------------------ SQL that pg_dump leaves out
 
@@ -216,8 +95,8 @@ class SupabaseSource:
             "where e.extname <> 'plpgsql' order by 1").fetchall()
         lines = ["-- Run first. Extensions the database uses."]
         for name, schema in rows:
-            lines.append(f"CREATE SCHEMA IF NOT EXISTS {_ident(schema)};")
-            lines.append(f"CREATE EXTENSION IF NOT EXISTS {_ident(name)} WITH SCHEMA {_ident(schema)};")
+            lines.append(f"CREATE SCHEMA IF NOT EXISTS {ident(schema)};")
+            lines.append(f"CREATE EXTENSION IF NOT EXISTS {ident(name)} WITH SCHEMA {ident(schema)};")
         return "\n".join(lines) + "\n"
 
     def _after(self, schemas: list[str]) -> str:
@@ -229,14 +108,14 @@ class SupabaseSource:
                 "join pg_proc p on p.oid = t.tgfoid join pg_namespace pn on pn.oid = p.pronamespace "
                 "where not t.tgisinternal and n.nspname <> all(%s) and pn.nspname = any(%s) order by 1, 2, 3",
                 (schemas, schemas)):
-            lines += [f"DROP TRIGGER IF EXISTS {_ident(name)} ON {_ident(schema)}.{_ident(table)};", f"{definition};"]
+            lines += [f"DROP TRIGGER IF EXISTS {ident(name)} ON {ident(schema)}.{ident(table)};", f"{definition};"]
         for schema, table, name, permissive, roles, command, using, check in self.conn.execute(
                 "select schemaname, tablename, policyname, permissive, roles::text[], cmd, qual, with_check "
                 "from pg_policies where schemaname = 'storage' order by 2, 3"):
-            to = ", ".join("PUBLIC" if r == "public" else _ident(r) for r in roles)
-            on = f"{_ident(schema)}.{_ident(table)}"
-            lines += [f"DROP POLICY IF EXISTS {_ident(name)} ON {on};",
-                      f"CREATE POLICY {_ident(name)} ON {on} AS {permissive} FOR {command} TO {to}"
+            to = ", ".join("PUBLIC" if r == "public" else ident(r) for r in roles)
+            on = f"{ident(schema)}.{ident(table)}"
+            lines += [f"DROP POLICY IF EXISTS {ident(name)} ON {on};",
+                      f"CREATE POLICY {ident(name)} ON {on} AS {permissive} FOR {command} TO {to}"
                       + (f" USING ({using})" if using else "") + (f" WITH CHECK ({check})" if check else "") + ";"]
         return "\n".join(lines) + "\n"
 
@@ -285,7 +164,8 @@ class SupabaseSource:
                 meta = entry.get("metadata") or {}
                 yield Item("file", path, self._download(bucket, path), bucket=bucket, size=meta.get("size"),
                            version=("storage", bucket, path, meta.get("eTag"), meta.get("size"), entry.get("updated_at")),
-                           meta={"type": meta.get("mimetype")})
+                           meta={k: v for k, v in (("type", meta.get("mimetype")), ("cache", meta.get("cacheControl")),
+                                                   ("owner", self._owners.get((bucket, path)))) if v})
             if len(page) < LIST_PAGE:
                 return
             offset += LIST_PAGE
@@ -301,11 +181,3 @@ class SupabaseSource:
                 yield IterReader(response.iter_bytes(256 * 1024))
 
         return opened
-
-
-def _text(value: str):
-    @contextmanager
-    def opened():
-        yield io.BytesIO(value.encode("utf-8"))
-
-    return opened

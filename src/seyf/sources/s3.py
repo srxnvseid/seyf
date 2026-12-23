@@ -34,21 +34,27 @@ def bucket_items(s3, name: str) -> Iterator[Item]:
     try:
         for page in s3.get_paginator("list_objects_v2").paginate(Bucket=name):
             for obj in page.get("Contents", []):
-                yield Item("file", obj["Key"], _opener(s3, name, obj["Key"]), bucket=name, size=obj["Size"],
-                           version=("s3", name, obj["Key"], obj["ETag"], obj["Size"]))
+                if obj["Key"].endswith("/") and not obj["Size"]:
+                    continue  # some programs store an empty object to show a folder
+                meta: dict[str, str] = {}
+                yield Item("file", obj["Key"], _opener(s3, name, obj["Key"], meta), bucket=name, size=obj["Size"],
+                           version=("s3", name, obj["Key"], obj["ETag"], obj["Size"]), meta=meta)
     except (ClientError, BotoCoreError) as exc:
         raise SourceError(explain(exc, name)) from exc
 
 
-def _opener(s3, bucket: str, key: str):
+def _opener(s3, bucket: str, key: str, meta: dict[str, str]):
     @contextmanager
     def opened():
         try:
-            body = s3.get_object(Bucket=bucket, Key=key)["Body"]
+            answer = s3.get_object(Bucket=bucket, Key=key)
         except ClientError as exc:
             if exc.response["Error"].get("Code") in ("NoSuchKey", "404"):
                 raise Gone(key) from exc
             raise
+        body = answer["Body"]
+        if answer.get("ContentType"):  # a browser shows a photo only when it is served as one
+            meta["type"] = answer["ContentType"]
         try:
             yield body
         finally:

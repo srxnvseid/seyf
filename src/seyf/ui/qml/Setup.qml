@@ -13,12 +13,12 @@ ColumnLayout {
     property string testText: ""
     property bool testFailed: false
     property string recoveryKey: ""
-    property var imported: ({})  // buckets and tools found in a .env file
+    property var imported: ({})  // cloud copy and tools found in a .env file
     property var plan: ({ scheduled: true, days: [1, 3, 5], at: "02:00", keep_days: 30 })
     signal cancelled()
     spacing: 0
 
-    readonly property var titles: [qsTr("Connect your Supabase project"), qsTr("Choose where backups are kept"), qsTr("Lock them with a passphrase"),
+    readonly property var titles: [qsTr("Connect your database"), qsTr("Choose where backups are kept"), qsTr("Lock them with a passphrase"),
                                    qsTr("Save your recovery key"), qsTr("Set the schedule")]
     readonly property bool ready: [
         connected,
@@ -29,20 +29,18 @@ ColumnLayout {
     ][step]
 
     function form() {
-        return Object.assign({}, imported, plan, {
-                 name: name.text || "Supabase", supabase_url: url.text, service_key: key.text, db_url: db.text,
-                 vault_path: place.text, passphrase: pass.text })
+        return Object.assign({ kind: kind.key }, imported, plan, database.value(), files.value(), {
+                 name: name.text || qsTr("My database"), vault_path: place.text, passphrase: pass.text })
     }
     function fill(found) {
-        url.text = found.supabase_url || url.text
-        key.text = found.service_key || key.text
-        db.text = found.db_url || db.text
+        if (found.kind) { kind.choose(found.kind); database.load(found) }
+        files.load(found)
         imported = found.pg_bin ? { pg_bin: found.pg_bin } : {}
         if (found.copy_to) imported.copy_to = found.copy_to
-        if (found.media) imported.media = found.media
-        testText = [found.media ? qsTr("Extra buckets found: %1.").arg(found.media.names) : "",
-                    found.copy_to ? qsTr("Cloud copy goes to %1.").arg(found.copy_to.names) : ""].filter(t => t).join(" ")
+        changed()
+        testText = found.copy_to ? qsTr("Cloud copy goes to %1.").arg(found.copy_to.names) : ""
     }
+    function changed() { connected = false; testFailed = false; testText = "" }
     function forward() {
         if (step === 2 && !recoveryKey) recoveryKey = seyf.newRecoveryKey()
         if (step === 4) seyf.finishSetup(form()); else step++
@@ -70,19 +68,31 @@ ColumnLayout {
             visible: root.step === 0
             spacing: 16
             Layout.fillWidth: true
-            Body { Layout.fillWidth: true; color: Theme.muted; text: qsTr("Seyf only reads from your project. The keys are kept in Windows Credential Manager, not in a file.") }
+            Body { Layout.fillWidth: true; color: Theme.muted; text: qsTr("Seyf only reads from your database. The keys are kept in Windows Credential Manager, not in a file.") }
             Field { id: name; label: qsTr("Name"); placeholder: qsTr("My shop") }
-            Field { id: url; label: qsTr("Project URL"); placeholder: "https://abcdefgh.supabase.co"; help: qsTr("In Supabase: Project Settings, Data API."); onTextChanged: root.connected = false }
-            Field { id: key; label: qsTr("Secret key"); secret: true; help: qsTr("Project Settings, API Keys: the service_role or sb_secret key. It is needed to read private files."); onTextChanged: root.connected = false }
-            Field { id: db; label: qsTr("Database address"); secret: true; help: qsTr("The Connect button, Session pooler. Put your database password in place of [YOUR-PASSWORD]."); onTextChanged: root.connected = false }
+            Choice {
+                id: kind
+                label: qsTr("Database")
+                choices: [
+                    { key: "postgres", text: qsTr("PostgreSQL") },
+                    { key: "mysql", text: qsTr("MySQL or MariaDB") },
+                    { key: "sqlite", text: qsTr("SQLite") },
+                    { key: "d1", text: qsTr("Cloudflare D1") },
+                    { key: "supabase", text: qsTr("Supabase") }
+                ]
+                onPicked: root.changed()
+            }
+            DatabaseForm { id: database; seyf: root.seyf; kind: kind.key ?? "postgres"; onEdited: root.changed() }
+            FilesForm { id: files; seyf: root.seyf; supabase: kind.key === "supabase"; onEdited: root.changed() }
             RowLayout {
                 spacing: 8
                 Button {
                     text: root.seyf.busy === "test" ? qsTr("Testing") : qsTr("Test connection")
-                    enabled: url.text !== "" && key.text !== "" && db.text !== "" && !root.seyf.busy
-                    onClicked: { root.testText = ""; root.testFailed = false; root.seyf.testConnection(root.form()) }
+                    enabled: database.filled && files.filled && !root.seyf.busy
+                    onClicked: { root.changed(); root.seyf.testConnection(root.form()) }
                 }
                 Button { text: qsTr("Fill in from a .env file"); flat: true; onClicked: pickEnv.open() }
+                Button { text: qsTr("Open the guide"); flat: true; onClicked: root.seyf.showGuide() }
             }
             RowLayout {
                 visible: root.testText !== ""

@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import logging
-import subprocess
 import time
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -11,17 +12,20 @@ from typing import Callable
 
 import httpx
 
-from . import crypto, guard
+from . import crypto, guard, links
 from .files import Busy, ProcessLock, write_atomic
+from .howto import steps
 from .projects import Project, State
 from .remote import Remote
+from .rows import chunks, pg_script, rows_of
 from .schedule import plan
-from .sources import Gone, Item, SourceError, open_source
+from .sources import Gone, Item, Source, SourceError, open_source
 from .vault import Report, Snapshot, StoredObject, Vault
 
 log = logging.getLogger("seyf")
 RECHECK_EVERY = timedelta(days=7)
 FILE_ATTEMPTS = 3
+AT_ONCE = 8  # files copied at the same time
 
 # (step, done, total): total 0 means "not known yet"
 Progress = Callable[[str, int, int], None]
@@ -74,54 +78,96 @@ def _store_file(vault: Vault, item: Item) -> StoredObject:
     raise AssertionError("unreachable")
 
 
-def _copy(project: Project, vault: Vault, state: State, trigger: str, now: datetime, progress: Progress,
-          ) -> tuple[Snapshot, set[str], list[str]]:
-    source = open_source(project)
-    objects, entries, problems, used, fresh = [], [], [], set(), set()
-    files = 0
+class _Copy:
+    """Collects what a source yields. Files are fetched several at a time, everything else in order."""
+
+    def __init__(self, vault: Vault, state: State, progress: Progress):
+        self.vault, self.state, self.progress = vault, state, progress
+        self.objects: list[StoredObject] = []
+        self.entries: list[dict] = []
+        self.problems: list[str] = []
+        self.used: set[str] = set()
+        self.fresh: set[str] = set()
+        self.files: list[tuple[str, str]] = []  # every file the source has, copied or not
+        self._waiting: deque[tuple[Item, str, Future]] = deque()
+
+    def run(self, items) -> None:
+        with ThreadPoolExecutor(AT_ONCE, thread_name_prefix="file") as pool:
+            try:
+                for item in items:
+                    if item.kind != "file":
+                        self.progress("Copying the users" if item.kind == "auth" else "Copying the database", 0, 0)
+                        self._add(item, "", _store(self.vault, item))  # without the database there is no backup
+                        continue
+                    self.progress("Copying files", len(self.files), 0)
+                    mark = self.vault.fingerprint(*item.version) if item.version else ""
+                    known = self.state.catalog.get(mark)
+                    if known and self.vault.object_path(known["id"]).exists():
+                        item.meta.update(known.get("meta", {}))
+                        self._add(item, mark, StoredObject(known["id"], known["size"], known["sha256"], known["plain_size"], False))
+                        continue
+                    self._waiting.append((item, mark, pool.submit(_store_file, self.vault, item)))
+                    if len(self._waiting) >= AT_ONCE * 2:
+                        self._finish_one()
+                while self._waiting:
+                    self._finish_one()
+            except BaseException:
+                pool.shutdown(wait=True, cancel_futures=True)
+                raise
+
+    def _finish_one(self) -> None:
+        item, mark, job = self._waiting.popleft()
+        try:
+            self._add(item, mark, job.result())
+        except Gone:
+            return
+        except Exception as exc:
+            log.error("A file could not be copied: %s", type(exc).__name__)
+            self.files.append((item.bucket, item.name))
+            self.problems.append(f"{item.bucket}/{item.name}: {friendly(exc)}")
+
+    def _add(self, item: Item, mark: str, stored: StoredObject) -> None:
+        if stored.new:
+            self.fresh.add(stored.id)
+        if mark:
+            self.used.add(mark)
+            self.state.catalog[mark] = {"id": stored.id, "size": stored.size, "sha256": stored.sha256,
+                                        "plain_size": stored.plain_size, "meta": item.meta}
+        self.objects.append(stored)
+        self.entries.append({"kind": item.kind, "name": item.name, "bucket": item.bucket, "object": stored.id,
+                             "size": stored.plain_size, "meta": item.meta})
+        if item.kind == "file":
+            self.files.append((item.bucket, item.name))
+
+
+def copy_from(source: Source, kind: str, vault: Vault, state: State, trigger: str, now: datetime, progress: Progress,
+              ) -> tuple[Snapshot, set[str], list[str]]:
+    """One backup: everything the source has, the check of the links, and the signed list of contents."""
+    copy = _Copy(vault, state, progress)
     try:
-        for item in source.items():
-            label = {"database": "Copying the database", "auth": "Copying the users",
-                     "sql": "Copying the database"}.get(item.kind, "Copying files")
-            progress(label, files, 0)
-            mark = vault.fingerprint(*item.version) if item.version else ""
-            known = state.catalog.get(mark)
-            if known and vault.object_path(known["id"]).exists():
-                stored = StoredObject(**known, new=False)
-            else:
-                try:
-                    stored = _store_file(vault, item) if item.kind == "file" else _store(vault, item)
-                except Gone:
-                    continue
-                except Exception as exc:
-                    if item.kind != "file":  # without the database there is no backup
-                        raise
-                    log.error("%s/%s: %s", item.bucket, item.name, exc)
-                    problems.append(f"{item.bucket}/{item.name}: {exc}")
-                    continue
-                if stored.new:
-                    fresh.add(stored.id)
-            if mark:
-                used.add(mark)
-                state.catalog[mark] = {"id": stored.id, "size": stored.size, "sha256": stored.sha256,
-                                       "plain_size": stored.plain_size}
-            objects.append(stored)
-            entries.append({"kind": item.kind, "name": item.name, "bucket": item.bucket, "object": stored.id,
-                            "size": stored.plain_size, "meta": item.meta})
-            files += item.kind == "file"
-        snap = vault.commit(
-            created=now, state="partial" if problems else "complete", trigger=trigger,
-            counts={**source.counts, "files": files},
-            manifest={"items": entries, "info": source.info, "counts": source.counts, "missing": problems},
-            objects=objects)
-        state.data["losses"] = guard.losses(state.data["tables"], source.tables)
-        state.data["tables_now"] = source.tables
-        if not state.data["losses"]:  # otherwise keep comparing with the last good state
-            state.data["tables"] = source.tables
+        copy.run(source.items())
     finally:
         source.close()
-    state.save_catalog(used)
-    return snap, fresh, problems
+    progress("Checking that rows and files belong together", 0, 0)
+    found = source.links.check(copy.files, state.data["links"]) if copy.files or state.data["links"] else []
+    counts = {**source.counts, "files": sum(e["kind"] == "file" for e in copy.entries),
+              "links": sum(f["names"] for f in found), "links_missing": sum(f["missing"] for f in found)}
+    snap = vault.commit(
+        created=now, state="partial" if copy.problems else "complete", trigger=trigger, counts=counts,
+        manifest={"items": copy.entries, "kind": kind, "info": source.info, "counts": counts,
+                  "tables": source.tables, "estimated": source.estimated, "shape": source.shape, "links": found,
+                  "missing": copy.problems},
+        objects=copy.objects)
+    buckets: dict[str, int] = {}
+    for bucket, _ in copy.files:
+        buckets[bucket] = buckets.get(bucket, 0) + 1
+    before = state.data
+    before["losses"] = guard.losses(before["tables"], source.tables) + guard.losses(before["buckets"], buckets, "files")
+    before |= {"tables_now": source.tables, "buckets_now": buckets, "links": [links.key(f) for f in found]}
+    if not before["losses"]:  # otherwise keep comparing with the last good state
+        before |= {"tables": source.tables, "buckets": buckets}
+    state.save_catalog(copy.used)
+    return snap, copy.fresh, copy.problems
 
 
 def run_backup(project: Project, *, manual: bool = False, progress: Progress | None = None) -> Outcome:
@@ -153,7 +199,7 @@ def _run(project: Project, manual: bool, progress: Progress) -> Outcome:
             # Only the cloud copy failed. Finish that one instead of copying the database again.
             snap, fresh, problems = vault.read_index(last["snapshot"]), set(), []
         else:
-            snap, fresh, problems = _copy(project, vault, state, due.trigger, now, progress)
+            snap, fresh, problems = copy_from(open_source(project), project.kind, vault, state, due.trigger, now, progress)
         report = vault.verify(snap, only=fresh, progress=lambda d, t, _: progress("Checking the backup", d, t))
         if not report.ok:
             raise SourceError("The backup did not pass its check: " + " ".join(report.problems[:3]))
@@ -192,7 +238,7 @@ def accept_losses(project: Project) -> None:
     """The owner says the missing rows were removed on purpose. Old backups may expire again."""
     with ProcessLock(project.folder / "run.lock"):
         state = State(project)
-        state.data |= {"losses": [], "tables": state.data.get("tables_now", {})}
+        state.data |= {"losses": [], "tables": state.data.get("tables_now", {}), "buckets": state.data.get("buckets_now", {})}
         state.save()
 
 
@@ -206,7 +252,7 @@ def friendly(exc: Exception) -> str:
     if isinstance(exc, (SourceError, crypto.CryptoError)) or type(exc).__name__ == "VaultError":
         return str(exc)
     if isinstance(exc, httpx.HTTPError):
-        return "The connection to Supabase broke off. Seyf will try again by itself."
+        return "The connection broke off. Seyf will try again by itself."
     if isinstance(exc, OSError) and exc.errno == 28:
         return "The disk is full. Free some space or choose another folder."
     return f"Something unexpected went wrong ({type(exc).__name__}). The log has the details."
@@ -252,72 +298,36 @@ class _Discard:
 
 
 def deep_check(vault: Vault, snap: Snapshot, identity: str, pg_restore: str, progress: Progress) -> Report:
-    """Decrypt everything, and let pg_restore read both dumps to the end. No database needed."""
-    problems, items = [], vault.read_manifest(snap, identity)["items"]
+    """Decrypt everything, read every row of the database and compare the numbers with the original."""
+    manifest = vault.read_manifest(snap, identity)
+    problems, items = [], manifest["items"]
     for i, item in enumerate(items, 1):
         try:
-            if item["kind"] in ("database", "auth") and pg_restore:
-                _read_dump(vault, item, identity, pg_restore)
+            if item["kind"] in ("database", "auth") and (pg_restore or item["meta"].get("format", "postgres") != "postgres"):
+                _read_rows(vault, item, identity, pg_restore, manifest)
             else:
                 vault.decrypt_item(item, _Discard(), identity)
-        except (crypto.CryptoError, SourceError, OSError) as exc:
+        except (crypto.CryptoError, SourceError, OSError, ValueError) as exc:
             problems.append(f"{item['name']}: {exc}")
         progress("Opening every file", i, len(items))
     return Report(len(items), problems)
 
 
-def _read_dump(vault: Vault, item: dict, identity: str, pg_restore: str) -> None:
-    proc = subprocess.Popen([pg_restore, "--file=-"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    failure = None
-    try:
-        vault.decrypt_item(item, proc.stdin, identity)
-    except crypto.CryptoError as exc:
-        failure = exc
-    try:
-        proc.stdin.close()
-    except OSError:
-        pass
-    errors = proc.stderr.read().decode(errors="replace").strip()
-    proc.stderr.close()
-    if proc.wait():
-        raise SourceError(f"PostgreSQL cannot read it: {errors[-300:]}")
-    if failure:
-        raise failure
-
-
-RESTORE_STEPS = """\
-This folder is NOT encrypted. Delete it when you are done.
-
-What is inside
-  database.dump    your tables, data, functions and policies
-  auth.dump        your users with their password hashes (no sessions)
-  extensions.sql   run first
-  after.sql        run last
-  cron.sql         optional; the jobs start at once
-  files/           Storage files, one folder per bucket
-
-How to put it into a NEW, EMPTY Supabase project
-Seyf does not automate this yet. The steps were tested with a small database on plain
-PostgreSQL 17, not yet on a hosted Supabase project. Never use them on your live project.
-
-  1. In the new project open Connect and copy the Session pooler address. In PowerShell:
-       $db = "postgresql://..."
-  2. psql $db -f extensions.sql
-  3. pg_restore --no-owner -f auth.sql auth.dump
-     psql $db -v ON_ERROR_STOP=1 -1 -c "SET session_replication_role = replica" -f auth.sql
-  4. pg_restore --no-owner -f database.sql database.dump
-     psql $db -c "SET session_replication_role = replica" -f database.sql
-     The message 'schema "public" already exists' is expected.
-  5. psql $db -f after.sql
-  6. Create the buckets again and upload the folders in files/.
-  7. Delete auth.sql, database.sql and this folder.
-
-Not in any backup: Edge Functions, their secrets, Vault secrets and dashboard settings.
-"""
+def _read_rows(vault: Vault, item: dict, identity: str, pg_restore: str, manifest: dict) -> None:
+    if item["kind"] == "auth" or "tables" not in manifest:  # users are copied without their sessions, so numbers differ
+        with pg_script(vault, item, identity, pg_restore) as script:
+            for _ in chunks(script):
+                pass
+        return
+    found: dict[str, int] = {}
+    for table, _ in rows_of(vault, item, identity, pg_restore):
+        found[table] = found.get(table, 0) + 1
+    for table, rows in manifest["tables"].items():
+        if table not in manifest["estimated"] and table != "auth.users" and found.get(table, 0) != rows:
+            raise SourceError(f"{table} has {found.get(table, 0):,} rows in the backup and had {rows:,} in the database.")
 
 
 def export(vault: Vault, snap: Snapshot, identity: str, dest: Path, progress: Progress) -> Path:
     out = vault.export(snap, identity, dest, lambda d, t, _: progress("Decrypting", d, t))
-    write_atomic(out / "HOW-TO-RESTORE.txt", RESTORE_STEPS.encode())
+    write_atomic(out / "HOW-TO-RESTORE.txt", steps(vault.read_manifest(snap, identity)).encode())
     return out

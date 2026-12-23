@@ -90,13 +90,18 @@ class _Hashing:
 
     def __init__(self, inner):
         self.inner, self.hash, self.size = inner, hashlib.sha256(), 0
+        self.error: Exception | None = None  # pyrage turns every error into one of its own; this is the real one
 
     def _seen(self, data: bytes) -> None:
         self.hash.update(data)
         self.size += len(data)
 
     def read(self, n: int = -1) -> bytes:
-        data = self.inner.read(n)
+        try:
+            data = self.inner.read(n)
+        except Exception as exc:
+            self.error = exc
+            raise
         self._seen(data)
         return data
 
@@ -115,7 +120,12 @@ def encrypt_to_file(src: BinaryIO, dst: Path, recipient: str) -> Sealed:
     reader = _Hashing(src)
     with open(dst, "wb") as f:
         writer = _Hashing(f)
-        pyrage.encrypt_io(reader, writer, [x25519.Recipient.from_str(recipient)])
+        try:
+            pyrage.encrypt_io(reader, writer, [x25519.Recipient.from_str(recipient)])
+        except pyrage.EncryptError:
+            if reader.error:
+                raise reader.error
+            raise
         f.flush()
         os.fsync(f.fileno())
     return Sealed(reader.hash.hexdigest(), reader.size, writer.hash.hexdigest(), writer.size)

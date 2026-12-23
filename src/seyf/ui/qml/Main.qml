@@ -81,7 +81,7 @@ ApplicationWindow {
                 ColumnLayout {
                     spacing: 0
                     Body { text: window.seyf.view.name ?? ""; font.weight: Font.DemiBold; elide: Text.ElideRight; wrapMode: Text.NoWrap; Layout.fillWidth: true }
-                    Caption { text: window.seyf.demo ? qsTr("Demo, made-up data") : qsTr("Supabase project"); Layout.fillWidth: true }
+                    Caption { text: window.seyf.view.about ?? ""; Layout.fillWidth: true }
                 }
             }
             ComboBox {

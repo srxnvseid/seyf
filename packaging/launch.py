@@ -35,8 +35,19 @@ def self_test(report: str) -> int:
 
         client(Bucket("https://example.com", "auto", ["b"]), "id", "secret").get_paginator("list_objects_v2")
 
+    def databases():
+        import importlib
+
+        from seyf.sources import KINDS
+
+        for module in {m for m, _ in KINDS.values()}:
+            importlib.import_module(f"seyf.sources.{module}")
+        for module in ("files", "mysql", "postgres", "sqlite"):
+            importlib.import_module(f"seyf.targets.{module}")
+        return ", ".join(KINDS)
+
     def postgres_tools():
-        from seyf.sources.supabase import INCLUDED_TOOLS
+        from seyf.sources.postgres import INCLUDED_TOOLS
 
         return "; ".join(subprocess.run([str(Path(INCLUDED_TOOLS) / f"{t}.exe"), "--version"], capture_output=True, text=True, check=True,
                                         creationflags=subprocess.CREATE_NO_WINDOW).stdout.strip() for t in ("pg_dump", "pg_restore", "psql"))
@@ -57,7 +68,7 @@ def self_test(report: str) -> int:
                 assert not part.isError(), part.errorString()
 
     lines, failed = [], 0
-    for check in (encryption, credential_manager, database_driver, certificates, cloud, postgres_tools, screens):
+    for check in (encryption, credential_manager, database_driver, certificates, cloud, databases, postgres_tools, screens):
         try:
             lines.append(f"ok    {check.__name__} {check() or ''}".rstrip())
         except Exception:

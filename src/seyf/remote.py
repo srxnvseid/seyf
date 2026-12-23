@@ -12,6 +12,9 @@ from .sources import s3 as s3_source
 from .vault import Progress, Snapshot, Vault
 
 
+IN_ONE_PIECE = 100 * 1024 * 1024
+
+
 class Remote:
     def __init__(self, project):
         self.bucket = project.copy_to.names[0]
@@ -22,6 +25,9 @@ class Remote:
         return f"{self.prefix}/{relative}"
 
     def _put(self, relative: str, path: Path) -> None:
+        if path.stat().st_size > IN_ONE_PIECE:  # sent in parts; the storage checks each one
+            self.s3.upload_file(str(path), self.bucket, self._key(relative))
+            return
         with open(path, "rb") as f:
             md5 = base64.b64encode(hashlib.file_digest(f, "md5").digest()).decode()
             f.seek(0)
