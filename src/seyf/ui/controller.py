@@ -24,6 +24,8 @@ from ..viewmodel import _backup, describe
 log = logging.getLogger("seyf")
 LOCK_AFTER_MS = 10 * 60 * 1000
 GUIDE = "https://github.com/srxnvseid/seyf/blob/main/docs/GUIDE.md"
+TERMS_FOLDER = Path(__file__).parents[1] / "terms"
+TERMS = 1  # raise it with the version in terms/*.md when they change in an important way; everyone is asked again
 DEMO_PASSPHRASE = "demo passphrase"
 
 
@@ -72,6 +74,7 @@ class Controller(QObject):
     copyTested = Signal(bool, str)
     setUp = Signal()
     updatesChanged = Signal()
+    termsChanged = Signal()
     _checked = Signal(object, str)
     _done = Signal(object, object, object)
     _progress = Signal(str, int, int)
@@ -174,6 +177,23 @@ class Controller(QObject):
         self._project = next((p for p in load_projects() if p.id == project_id), self._project)
         self.refresh()
 
+    # ------------------------------------------------------------ terms of use
+
+    def _accepted(self) -> bool:
+        return self._demo or read_json(app_home() / "terms.json", {}).get("version", 0) >= TERMS
+
+    termsAccepted = Property(bool, _accepted, notify=termsChanged)
+
+    @Slot(str, result="QStringList")
+    def terms(self, language: str) -> list[str]:
+        return (TERMS_FOLDER / f"{'az' if language == 'az' else 'en'}.md").read_text(encoding="utf-8").strip().split("\n\n")
+
+    @Slot()
+    def acceptTerms(self) -> None:
+        write_json(app_home() / "terms.json", {"version": TERMS, "at": datetime.now().astimezone().isoformat(timespec="seconds")})
+        self.termsChanged.emit()
+        self._look_for_updates()
+
     # ------------------------------------------------------------ updates
 
     def _update_choices(self) -> dict[str, Any]:
@@ -184,7 +204,7 @@ class Controller(QObject):
         "canInstall": updates.can_install()}, notify=updatesChanged)
 
     def _look_for_updates(self) -> None:
-        if not self._demo and updates.can_install() and self._update_choices()["check"]:
+        if not self._demo and self._accepted() and updates.can_install() and self._update_choices()["check"]:
             self.checkUpdates()
 
     @Slot()

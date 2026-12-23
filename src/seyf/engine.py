@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections import deque
+from collections import Counter, deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -86,6 +86,7 @@ class _Copy:
         self.objects: list[StoredObject] = []
         self.entries: list[dict] = []
         self.problems: list[str] = []
+        self.reasons: Counter[tuple[str, str]] = Counter()
         self.used: set[str] = set()
         self.fresh: set[str] = set()
         self.files: list[tuple[str, str]] = []  # every file the source has, copied or not
@@ -125,6 +126,7 @@ class _Copy:
             log.error("A file could not be copied: %s", type(exc).__name__)
             self.files.append((item.bucket, item.name))
             self.problems.append(f"{item.bucket}/{item.name}: {friendly(exc)}")
+            self.reasons[item.bucket, friendly(exc)] += 1
 
     def _add(self, item: Item, mark: str, stored: StoredObject) -> None:
         if stored.new:
@@ -167,7 +169,8 @@ def copy_from(source: Source, kind: str, vault: Vault, state: State, trigger: st
     if not before["losses"]:  # otherwise keep comparing with the last good state
         before |= {"tables": source.tables, "buckets": buckets}
     state.save_catalog(copy.used)
-    return snap, copy.fresh, copy.problems
+    # the names of the files are only in the encrypted list, because this is saved readable on the PC
+    return snap, copy.fresh, [f"{bucket}: {n} {'file' if n == 1 else 'files'}. {why}" for (bucket, why), n in copy.reasons.items()]
 
 
 def run_backup(project: Project, *, manual: bool = False, progress: Progress | None = None) -> Outcome:
@@ -208,7 +211,7 @@ def _run(project: Project, manual: bool, progress: Progress) -> Outcome:
         if remote:
             remote.upload(vault, snap, lambda d, t, _: progress("Copying to the cloud", d, t))
         if problems:
-            outcome = Outcome("partial", f"{len(problems)} files could not be copied.", snap, problems)
+            outcome = Outcome("partial", "Some files could not be copied.", snap, problems)
         else:
             state.data["done"] = [*state.data["done"], *due.slots]
             run["waiting_for_upload"] = False

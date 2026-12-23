@@ -62,8 +62,56 @@ Not yet: SQL Server, Oracle, and storage without S3 such as Cloudflare Images or
 - **Updates, and going back.** The installed app tells you about a new version and installs it when you say so. If it does
   not work for you, Settings takes you back to an earlier one.
 
-There is no account, no server and no tracking. Besides your own database, storage and cloud copy, Seyf only contacts
-GitHub, to ask for new versions. You can turn that off.
+## Privacy: Seyf collects nothing
+
+There is no account, no server, no statistics and no crash reports. The author cannot see who you are, what you back up, your
+passphrase or your keys. Seyf only connects to:
+
+| Where | Why |
+|---|---|
+| Your database and file storage | To read them. During a restore, to write to the new place you name |
+| Your cloud copy, if you set one up | Only encrypted files go there |
+| GitHub | To ask for new versions. GitHub sees your IP address, as every website does. You can turn this off |
+
+### How your data is protected on your PC
+
+1. Seyf reads the database and encrypts the data in memory, **before anything is written to the disk**.
+2. The encrypted files go to the folder you chose. The real file names are encrypted too.
+3. Making a backup only needs the key that locks. The key that opens is locked with your passphrase, which is not stored anywhere.
+4. Database passwords and storage keys are kept in Windows Credential Manager, never in a file.
+5. An opened backup is locked again after 10 minutes, or when you leave the page.
+
+| Encrypted | Readable on your PC |
+|---|---|
+| Rows, users, files, file names, the structure of the database | Settings, names of tables and buckets, numbers of rows and files, dates, sizes, the uploader's internal number (Supabase), the log |
+
+Readable data is written to the disk only when you ask for it: when you take data out, or restore into a database or folder on
+the PC. [All the details](docs/ENCRYPTION.md).
+
+## Who is responsible for what
+
+**You do the encrypting, so you hold the responsibility.** The keys are made on your PC, you choose the passphrase, and you keep the
+recovery key. The author has no copy and no way in. Seyf is free, its source code is open to everyone, and it comes without a
+warranty. Using it, and what follows from that, is up to you, as far as the law allows.
+
+**The only official copy is on [this page](https://github.com/srxnvseid/seyf).** Anyone may change and share the code. The author does
+not control such copies and is not responsible for them.
+
+| What can happen | What it means |
+|---|---|
+| Passphrase and recovery key are both lost | Nobody can open the backups, including the author |
+| Someone else has the recovery key | They can read every backup they get hold of. Start a new backup place and change the database password |
+| The PC is stolen, or the disk fails | A backup kept only there is gone. Keep a second copy |
+| Malware, or someone else using your Windows account | They can reach the saved keys. Encryption does not protect against that |
+| The PC was off, the disk full or a password changed | There may be no new backup. Look from time to time |
+| A test restore or an unencrypted copy was forgotten | It holds data of real people. Delete it |
+| One of your users wants their data deleted | It stays in older backups until they expire, and comes back if you restore one |
+| Data leaked, or was not yours to copy | Telling the right people and having permission are your duties by law |
+| Your provider charges for reading and storage | Those costs are yours |
+| A bug in Seyf, or the project ends | No support is promised. Your backups still open without Seyf |
+
+Seyf shows the full text when it starts for the first time, and in Settings:
+**[Terms of use and privacy](src/seyf/terms/en.md)** · [Azərbaycanca](src/seyf/terms/az.md)
 
 ## Install
 
@@ -78,7 +126,7 @@ it. If you downloaded it from this page and the SHA-256 matches the one in the r
 
 ## Use it
 
-1. Open Seyf, choose your kind of database and follow the five steps. You can fill in the keys from a `.env` file.
+1. Open Seyf, read and accept the [terms](src/seyf/terms/en.md), choose your kind of database and follow the five steps. You can fill in the keys from a `.env` file.
 2. Store the recovery key away from the PC. Without the passphrase and the recovery key, nobody can open
    your backups, including us.
 3. Try **Restore** once with an empty database. It is the only way to know that your backup works.

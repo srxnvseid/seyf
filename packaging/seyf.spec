@@ -12,7 +12,7 @@ build = root / "build"
 a = Analysis(
     [str(root / "packaging" / "launch.py")],
     pathex=[str(root / "src")],
-    datas=[(str(root / "src/seyf/ui/qml"), "seyf/ui/qml"), (str(root / "LICENSE"), "."),
+    datas=[(str(root / "src/seyf/ui/qml"), "seyf/ui/qml"), (str(root / "src/seyf/terms"), "seyf/terms"), (str(root / "LICENSE"), "."),
            (str(root / "docs/THIRD-PARTY.md"), ".")],
     hiddenimports=["keyring.backends.Windows", "psycopg_binary", *collect_submodules("seyf.sources"), *collect_submodules("seyf.targets")],
     excludes=["tkinter", "unittest", "pytest", "PIL", "numpy", "setuptools", "pip"],

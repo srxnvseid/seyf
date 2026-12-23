@@ -41,6 +41,12 @@ snapshots/<name>/manifest.age   the real names, encrypted
 The number of backups and their dates, how many tables, rows, users and files there are, how many rows name a file and how many of those files are missing, the size of each
 object, and which objects two backups share. They cannot see names, contents or the address of your database.
 
+## What is readable on your PC
+
+The settings folder `%LOCALAPPDATA%\Seyf` is not encrypted. It holds the project name, folder and service addresses, the names of tables,
+columns and buckets, how many rows and files they have, hashes of files, the internal id of the user who uploaded a file (Supabase),
+and the log. It holds no rows, no names of files, no passwords and no keys.
+
 ## What this does not protect against
 
 - **Malware running as you.** It can use the same Windows account, read the saved database password, and read

@@ -9,6 +9,7 @@ and restores them into a new, empty database. It is not a tool for one provider:
 - Log or show a key, a password, a connection string or user data. Clean error text from other tools.
 - Write to the database that is backed up, or restore into one that is not empty.
 - Delete an old backup because a new one exists. Only `Vault.prune` removes backups.
+- Store or send something new without saying so in `src/seyf/terms/` (both languages) and the README. Raise `TERMS` in `controller.py` with it.
 - Use a real project, key or backup in tests, screenshots or issues. Use `seyf demo`.
 
 ## Code

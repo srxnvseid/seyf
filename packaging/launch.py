@@ -66,6 +66,7 @@ def self_test(report: str) -> int:
             if file.stem != "Theme":
                 part = QQmlComponent(engine, QUrl.fromLocalFile(str(file)))
                 assert not part.isError(), part.errorString()
+        assert all((ui.QML.parents[1] / "terms" / f"{x}.md").stat().st_size > 5000 for x in ("az", "en"))
 
     lines, failed = [], 0
     for check in (encryption, credential_manager, database_driver, certificates, cloud, databases, postgres_tools, screens):

@@ -17,7 +17,7 @@ etmək lazım deyil.
 > sınaq serverlərində yoxlanılıb. Seyf-ə arxayın olmazdan əvvəl öz məlumatlarınızı bir dəfə bərpa edib baxın, o vaxta
 > qədər hazırkı nüsxələmə üsulunuzdan imtina etməyin.
 >
-> Proqramın interfeysi hələ ingiliscədir. Azərbaycan dili növbəti işlər siyahısındadır.
+> İstifadə şərtləri proqramda Azərbaycan dilindədir, qalan interfeys hələ ingiliscədir. Azərbaycan dili növbəti işlər siyahısındadır.
 
 ## Həqiqətən bərpa olunan nüsxə
 
@@ -80,20 +80,61 @@ eyni qalır.
 quraşdırmır. Yeni versiya xoşunuza gəlməsə, ayarlardan əvvəlkinə qayıda bilərsiniz. Yeni versiyaları GitHub-dan
 soruşur, bunu söndürmək olar.
 
-## Məlumatlarınızı kim aça bilər?
+## Məxfilik: Seyf heç nə toplamır
 
-Yalnız siz.
+Hesab, server, statistika, xəta hesabatı yoxdur. Müəllif sizin kim olduğunuzu, nəyi saxladığınızı, parolunuzu və
+açarlarınızı görmür və görə bilməz. Seyf yalnız bunlara qoşulur:
 
-- Nüsxə çıxarmaq üçün parol lazım deyil, açmaq üçün lazımdır. Avtomatik nüsxələmə ancaq «bağlayan» açardan
-  istifadə edir. «Açan» açar isə sizin parolunuzla kilidlənib.
-- Nüsxə çıxarılarkən açıq məlumat diskə heç vaxt yazılmır: baza şəbəkədən birbaşa şifrələməyə ötürülür.
-- İstəsəniz, ikinci nüsxə buludda (R2, S3, B2) saxlanılır. O da kompüterinizdən şifrələnmiş çıxır, bulud
-  xidməti içini oxuya bilmir.
-- Seyf-dən asılı qalmırsınız. Fayllar açıq [age](https://age-encryption.org) formatındadır, bazanın nüsxəsi isə
-  adi `pg_dump` faylı və ya SQL skriptidir. Hər ikisini Seyf olmadan da açmaq mümkündür.
+| Hara | Nə üçün |
+|---|---|
+| Sizin bazanıza və fayl saxlancınıza | Oxumaq üçün. Bərpa zamanı isə göstərdiyiniz yeni yerə yazmaq üçün |
+| Sizin bulud nüsxənizə, əgər qurmusunuzsa | Ora yalnız şifrələnmiş fayllar gedir |
+| GitHub-a | Yeni versiyanı soruşmaq üçün. GitHub hər sayt kimi IP ünvanınızı görür. Bunu söndürmək olar |
+
+### Məlumatlarınız kompüterinizdə necə qorunur?
+
+1. Seyf bazanı oxuyur və məlumatı **diskə yazmadan əvvəl** yaddaşda şifrələyir.
+2. Şifrələnmiş fayllar seçdiyiniz qovluğa yazılır. Faylların əsl adları da şifrələnir.
+3. Nüsxə çıxarmaq üçün yalnız «bağlayan» açar lazımdır. «Açan» açar sizin parolunuzla kilidlənib, parolun özü heç
+   yerdə saxlanmır.
+4. Baza parolu və saxlanc açarları faylda yox, Windows Credential Manager-də saxlanır.
+5. Açılmış nüsxə 10 dəqiqədən sonra və ya səhifədən çıxanda yenidən kilidlənir.
+
+| Şifrələnir | Kompüterinizdə açıq qalır |
+|---|---|
+| Sətirlər, istifadəçilər, fayllar, fayl adları, bazanın quruluşu | Ayarlar, cədvəl və saxlanc adları, sətir və fayl sayları, tarixlər, ölçülər, faylı yükləyənin daxili nömrəsi (Supabase), jurnal |
+
+Açıq məlumat diskə yalnız siz istəyəndə yazılır: məlumatı qovluğa çıxaranda və ya kompüterdəki bazaya, qovluğa bərpa
+edəndə. Seyf-dən də asılı qalmırsınız: nüsxələr açıq [age](https://age-encryption.org) formatındadır, onları Seyf olmadan
+da açmaq olar.
 
 > **Vacib:** quraşdırma zamanı sizə bir dəfə **bərpa açarı** göstərilir. Onu kağıza yazın və ya parol
-> menecerində saxlayın. Həm parolu, həm də bu açarı itirsəniz, nüsxələri heç kim aça bilməz, biz də.
+> menecerində saxlayın. Həm parolu, həm də bu açarı itirsəniz, nüsxələri heç kim aça bilməz, müəllif də.
+
+## Məsuliyyət kimdədir?
+
+**Şifrələməni siz edirsiniz, məsuliyyət də sizdədir.** Açarlar sizin kompüterinizdə yaranır, parolu siz seçirsiniz, bərpa
+açarını siz saxlayırsınız. Müəllifdə nə surət, nə də gizli giriş var. Seyf pulsuzdur, mənbə kodu hamıya açıqdır və zəmanətsiz
+verilir. Qanunun icazə verdiyi həddə istifadənin nəticələrinə görə istifadəçi cavabdehdir.
+
+**Yeganə rəsmi nüsxə [bu səhifədədir](https://github.com/srxnvseid/seyf).** Kodu hər kəs dəyişib yaya bilər. Müəllif belə
+nüsxələrə nəzarət etmir və cavabdeh deyil.
+
+| Nə baş verə bilər | Bu nə deməkdir |
+|---|---|
+| Parol da, bərpa açarı da itib | Nüsxələri heç kim aça bilməz, müəllif də |
+| Bərpa açarı başqasının əlindədir | Əli çatan hər nüsxəni oxuya bilər. Yeni nüsxə yeri qurun, bazanın parolunu dəyişin |
+| Kompüter oğurlanıb və ya disk xarab olub | Yalnız orada saxlanan nüsxə itib. İkinci nüsxə saxlayın |
+| Virus var və ya Windows hesabınızdan başqası istifadə edir | Saxlanmış açarlara çata bilər. Şifrələmə bundan qorumur |
+| Kompüter sönülü, disk dolu, parol dəyişmiş olub | Yeni nüsxə çıxmaya bilər. Vaxtaşırı baxın |
+| Sınaq bazası və ya şifrələnməmiş nüsxə unudulub | Orada həqiqi insanların məlumatı var. Silin |
+| İstifadəçiniz məlumatının silinməsini istəyib | Köhnə nüsxələrdə vaxtı bitənə qədər qalır, bərpa etsəniz, geri qayıdar |
+| Məlumat sızıb və ya sizin deyilmiş | Lazımi yerlərə xəbər vermək və icazə almaq qanunla sizin öhdəliyinizdir |
+| Xidmət oxuma və saxlama üçün pul alır | Bu xərclər sizindir |
+| Seyf-də səhv tapılıb və ya layihə dayanıb | Dəstək vəd olunmur. Nüsxələriniz Seyf olmadan da açılır |
+
+Seyf ilk dəfə açılanda tam mətni göstərir, sonra onu ayarlarda da oxumaq olar:
+**[İstifadə şərtləri və məxfilik](src/seyf/terms/az.md)** · [English](src/seyf/terms/en.md)
 
 ## Quraşdırın
 
@@ -108,7 +149,7 @@ eynidirsə, **More info**, sonra **Run anyway** seçin. Bunu etmək istəmirsini
 
 ## İstifadə edin
 
-1. Seyf-i açın, bazanızın növünü seçin və beş addımı keçin. Açarları `.env` faylından da götürmək olar.
+1. Seyf-i açın, [şərtləri](src/seyf/terms/az.md) oxuyub qəbul edin, bazanızın növünü seçin və beş addımı keçin. Açarları `.env` faylından da götürmək olar.
 2. Bərpa açarını kompüterdən kənarda saxlayın.
 3. Bir dəfə boş bazaya **Restore** edib baxın. Nüsxənin işlədiyini bilməyin başqa yolu yoxdur.
 

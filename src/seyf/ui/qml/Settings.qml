@@ -11,6 +11,7 @@ Page {
     readonly property var s: seyf.view.settings ?? ({ scheduled: false, days: [], at: "", keep_days: 30 })
     readonly property var up: seyf.updates
     signal addProject()
+    signal readTerms()
     title: qsTr("Settings")
 
     function save(form, done) {
@@ -151,6 +152,12 @@ Page {
         title: qsTr("Logs")
         detail: qsTr("What each backup did. They hold no keys and no user data.")
         Button { text: qsTr("Open logs"); onClicked: root.seyf.showLogs() }
+    }
+    Card {
+        icon: "lock"
+        title: qsTr("Terms of use and privacy")
+        detail: qsTr("Seyf collects nothing. You hold the keys, and you are responsible for your data.")
+        Button { text: qsTr("Read"); onClicked: root.readTerms() }
     }
     Card {
         icon: "info"

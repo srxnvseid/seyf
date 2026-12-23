@@ -9,6 +9,8 @@ ApplicationWindow {
     property int page: 0
     property bool addingProject: false
     readonly property bool settingUp: !seyf.hasProject || addingProject
+    property bool readingTerms: false
+    readonly property bool showTerms: readingTerms || !seyf.termsAccepted
     readonly property int navWidth: width < 900 ? 200 : 250
 
     width: 1040
@@ -61,7 +63,14 @@ ApplicationWindow {
         }
     }
 
+    Loader {
+        anchors.fill: parent
+        active: window.showTerms
+        sourceComponent: Terms { seyf: window.seyf; reading: window.seyf.termsAccepted; onClosed: window.readingTerms = false }
+    }
+
     RowLayout {
+        visible: !window.showTerms
         anchors.fill: parent
         spacing: 0
 
@@ -136,7 +145,7 @@ ApplicationWindow {
                 Home { seyf: window.seyf; onOpenSettings: window.page = 3 }
                 Backups { seyf: window.seyf }
                 Restore { seyf: window.seyf }
-                Settings { seyf: window.seyf; onAddProject: window.addingProject = true }
+                Settings { seyf: window.seyf; onAddProject: window.addingProject = true; onReadTerms: window.readingTerms = true }
             }
             Loader {
                 active: window.settingUp
@@ -150,6 +159,6 @@ ApplicationWindow {
 
     Repeater {
         model: 4
-        Item { required property int index; Shortcut { sequence: "Ctrl+" + (index + 1); enabled: !window.settingUp; onActivated: window.page = index } }
+        Item { required property int index; Shortcut { sequence: "Ctrl+" + (index + 1); enabled: !window.settingUp && !window.showTerms; onActivated: window.page = index } }
     }
 }
