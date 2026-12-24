@@ -31,7 +31,8 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+; ticked by default. It was "desktopicon", unticked, and Windows would remember that for people who already have the app
+Name: "desktop"; Description: "{cm:CreateDesktopIcon}"
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
@@ -41,7 +42,7 @@ Source: "..\dist\Seyf\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Seyf"; Filename: "{app}\Seyf.exe"; AppUserModelID: "srxnvseid.Seyf"
-Name: "{autodesktop}\Seyf"; Filename: "{app}\Seyf.exe"; Tasks: desktopicon; AppUserModelID: "srxnvseid.Seyf"
+Name: "{autodesktop}\Seyf"; Filename: "{app}\Seyf.exe"; Tasks: desktop; AppUserModelID: "srxnvseid.Seyf"
 
 [Run]
 Filename: "{app}\Seyf.exe"; Description: "{cm:LaunchProgram,Seyf}"; Flags: nowait postinstall skipifsilent
