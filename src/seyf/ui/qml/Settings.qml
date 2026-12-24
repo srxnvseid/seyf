@@ -164,6 +164,12 @@ Page {
         title: qsTr("About Seyf")
         detail: qsTr("Free and open source under the MIT licence. Uses Qt, psycopg, PyMySQL and PostgreSQL.")
     }
+    Card {
+        icon: "person"
+        title: qsTr("Developer")
+        detail: qsTr("Said Sarukhanov, srxnvseid on GitHub")
+        Button { text: qsTr("Open GitHub"); Accessible.name: qsTr("Open the developer's GitHub page"); onClicked: Qt.openUrlExternally("https://github.com/srxnvseid") }
+    }
     FolderDialog { id: pickFiles; onAccepted: root.save({ files_folder: root.seyf.localPath(selectedFolder) }, qsTr("Saved. The next backup includes it.")) }
     FolderDialog { id: pickPg; onAccepted: root.save({ pg_bin: root.seyf.localPath(selectedFolder) }) }
 }
