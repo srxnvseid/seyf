@@ -33,13 +33,17 @@ Rectangle {
         Accessible.onPressAction: root.open = !root.open
         Keys.onSpacePressed: root.open = !root.open
         Keys.onReturnPressed: root.open = !root.open
-        HoverHandler { id: hover }
-        TapHandler { id: tap; onTapped: root.open = !root.open }
         Icon {
             name: "down"; size: 12
             rotation: root.open ? 180 : 0
             Behavior on rotation { NumberAnimation { duration: 167; easing.type: Easing.OutCubic } }
         }
+    }
+    Item {  // over the whole row: handlers written inside Card would only cover its right end
+        width: head.width
+        height: head.height
+        HoverHandler { id: hover }
+        TapHandler { id: tap; onTapped: root.open = !root.open }
     }
     Rectangle { y: head.height; width: parent.width; height: 1; color: Theme.cardLine; visible: root.open }
     ColumnLayout {
