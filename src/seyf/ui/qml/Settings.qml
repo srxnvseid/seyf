@@ -94,14 +94,14 @@ Page {
     Card {
         icon: "update"
         title: qsTr("Seyf %1").arg(root.seyf.version)
-        detail: root.seyf.demo ? qsTr("The demo does not connect to anything.") : root.up.checking ? qsTr("Looking for a new version") : root.up.text || qsTr("Not checked yet")
+        detail: root.seyf.demo ? qsTr("The demo does not connect to anything.") : root.up.checking ? qsTr("Looking for a new version") : root.up.fetching ? qsTr("Downloading, %1%").arg(root.up.percent) : root.up.text || qsTr("Not checked yet")
         WorkBar { visible: root.seyf.busy === "update"; seyf: root.seyf; Layout.preferredWidth: 200 }
         Button { visible: root.up.newest !== ""; flat: true; text: qsTr("What is new"); onClicked: root.seyf.showReleases() }
         Button {
             visible: root.seyf.busy !== "update"
             text: root.up.newest === "" ? qsTr("Check now") : root.up.canInstall ? qsTr("Update and restart") : qsTr("Download")
             highlighted: root.up.newest !== ""
-            enabled: !root.seyf.busy && !root.up.checking && !root.seyf.demo
+            enabled: !root.seyf.busy && !root.up.checking && !root.up.fetching && !root.seyf.demo
             onClicked: root.up.newest === "" ? root.seyf.checkUpdates() : root.up.canInstall ? root.seyf.installVersion(root.up.newest) : root.seyf.showReleases()
         }
     }
@@ -112,6 +112,15 @@ Page {
         detail: qsTr("Asks GitHub when Seyf starts and once a day. Nothing is installed until you choose it.")
         Body { text: root.up.check ? qsTr("On") : qsTr("Off"); wrapMode: Text.NoWrap }
         Switch { checked: root.up.check; rightPadding: 0; Accessible.name: qsTr("Look for updates automatically"); onToggled: root.seyf.setUpdateCheck(checked) }
+    }
+    Card {
+        visible: root.up.canInstall
+        enabled: root.up.check
+        icon: "save"
+        title: qsTr("Download updates automatically")
+        detail: qsTr("Gets a new version in the background, about 45 MB, so that only the restart is left.")
+        Body { text: root.up.auto ? qsTr("On") : qsTr("Off"); wrapMode: Text.NoWrap }
+        Switch { checked: root.up.auto; rightPadding: 0; Accessible.name: qsTr("Download updates automatically"); onToggled: root.seyf.setAutoDownload(checked) }
     }
     Expander {
         visible: root.up.canInstall
@@ -126,7 +135,7 @@ Page {
                 required property var modelData
                 Body { text: qsTr("Version %1").arg(earlier.modelData.version) }
                 Caption { text: earlier.modelData.date; Layout.fillWidth: true; Layout.leftMargin: 8 }
-                Button { text: qsTr("Install and restart"); Accessible.name: qsTr("Install version %1 and restart").arg(earlier.modelData.version); enabled: !root.seyf.busy; onClicked: root.seyf.installVersion(earlier.modelData.version) }
+                Button { text: qsTr("Install and restart"); Accessible.name: qsTr("Install version %1 and restart").arg(earlier.modelData.version); enabled: !root.seyf.busy && !root.up.fetching; onClicked: root.seyf.installVersion(earlier.modelData.version) }
             }
         }
     }

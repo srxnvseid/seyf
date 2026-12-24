@@ -78,7 +78,7 @@ eyni qalır.
 
 **Yenilənir, lazım olsa geri qayıdır.** Yeni versiya çıxanda Seyf sizə deyir, amma icazəniz olmadan heç nə
 quraşdırmır. Yeni versiya xoşunuza gəlməsə, ayarlardan əvvəlkinə qayıda bilərsiniz. Yeni versiyaları GitHub-dan
-soruşur, bunu söndürmək olar.
+soruşur və arxa planda endirir, bunu söndürmək olar.
 
 ## Məxfilik: Seyf heç nə toplamır
 
@@ -89,7 +89,7 @@ açarlarınızı görmür və görə bilməz. Seyf yalnız bunlara qoşulur:
 |---|---|
 | Sizin bazanıza və fayl saxlancınıza | Oxumaq üçün. Bərpa zamanı isə göstərdiyiniz yeni yerə yazmaq üçün |
 | Sizin bulud nüsxənizə, əgər qurmusunuzsa | Ora yalnız şifrələnmiş fayllar gedir |
-| GitHub-a | Yeni versiyanı soruşmaq üçün. GitHub hər sayt kimi IP ünvanınızı görür. Bunu söndürmək olar |
+| GitHub-a | Yeni versiyanı soruşmaq və endirmək üçün. GitHub hər sayt kimi IP ünvanınızı görür. Bunu söndürmək olar |
 
 ### Məlumatlarınız kompüterinizdə necə qorunur?
 

@@ -102,4 +102,12 @@ Page {
             }
         }
     }
+
+    Group { text: qsTr("Help") }
+    Card {
+        icon: "info"
+        title: qsTr("Report a problem")
+        detail: qsTr("Opens GitHub Issues in your browser. Everyone can read them, so leave out keys, addresses and real data.")
+        Button { text: qsTr("Report"); Accessible.name: qsTr("Report a problem on GitHub"); onClicked: Qt.openUrlExternally("https://github.com/srxnvseid/seyf/issues") }
+    }
 }

@@ -25,7 +25,8 @@ log = logging.getLogger("seyf")
 LOCK_AFTER_MS = 10 * 60 * 1000
 GUIDE = "https://github.com/srxnvseid/seyf/blob/main/docs/GUIDE.md"
 TERMS_FOLDER = Path(__file__).parents[1] / "terms"
-TERMS = 1  # raise it with the version in terms/*.md when they change in an important way; everyone is asked again
+TERMS = 2  # raise it with the version in terms/*.md when they change in an important way; everyone is asked again
+AGAIN = 15 * 60 * 1000  # milliseconds until a failed check or download is tried again
 DEMO_PASSPHRASE = "demo passphrase"
 
 
@@ -76,6 +77,8 @@ class Controller(QObject):
     updatesChanged = Signal()
     termsChanged = Signal()
     _checked = Signal(object, str)
+    _fetched = Signal(str, str)  # version, problem
+    _fetching_at = Signal(int)
     _done = Signal(object, object, object)
     _progress = Signal(str, int, int)
 
@@ -96,7 +99,11 @@ class Controller(QObject):
         self._progress.connect(self._on_progress)
         self._releases: list[updates.Release] = []
         self._update_text, self._checking = "", False
+        self._fetching, self._percent = False, 0  # a new version on its way in the background
+        self._updated = not demo and self._just_updated()
         self._checked.connect(self._on_checked)
+        self._fetched.connect(self._on_fetched)
+        self._fetching_at.connect(self._on_fetching)
         self._lock_timer = QTimer(self, singleShot=True, interval=LOCK_AFTER_MS)
         self._lock_timer.timeout.connect(self.lock)
         if demo:
@@ -112,7 +119,10 @@ class Controller(QObject):
         self._update_timer = QTimer(self, interval=24 * 60 * 60 * 1000)
         self._update_timer.timeout.connect(self._look_for_updates)
         self._update_timer.start()
+        self._again = QTimer(self, interval=AGAIN, singleShot=True)
+        self._again.timeout.connect(self._look_for_updates)
         QTimer.singleShot(3000, self._look_for_updates)
+        QTimer.singleShot(1000, self._tell_updated)
 
     # ------------------------------------------------------------ what the screens read
 
@@ -192,16 +202,34 @@ class Controller(QObject):
     def acceptTerms(self) -> None:
         write_json(app_home() / "terms.json", {"version": TERMS, "at": datetime.now().astimezone().isoformat(timespec="seconds")})
         self.termsChanged.emit()
+        self._tell_updated()
         self._look_for_updates()
 
     # ------------------------------------------------------------ updates
 
     def _update_choices(self) -> dict[str, Any]:
-        return {"check": True, "skip": ""} | read_json(app_home() / "updates.json", {})
+        return {"check": True, "download": True, "skip": "", "ran": ""} | read_json(app_home() / "updates.json", {})
 
     updates = Property("QVariantMap", lambda self: updates.summary(self._releases, self._update_choices()["skip"]) | {
         "check": self._update_choices()["check"], "text": self._update_text, "checking": self._checking,
+        "auto": self._update_choices()["download"], "fetching": self._fetching, "percent": self._percent,
         "canInstall": updates.can_install()}, notify=updatesChanged)
+
+    def _choose(self, **changes: Any) -> None:
+        write_json(app_home() / "updates.json", self._update_choices() | changes)
+
+    def _just_updated(self) -> bool:
+        """Whether a newer version than last time is running. At first the version was not kept."""
+        ran = self._update_choices()["ran"]
+        before = ran or ("0.0.0" if (app_home() / "terms.json").exists() else __version__)
+        if ran != __version__:
+            self._choose(ran=__version__)
+        return updates.number(before) < updates.number(__version__)
+
+    def _tell_updated(self) -> None:
+        if self._updated and self._accepted():
+            self._updated = False
+            self.said.emit("good", f"Updated to version {__version__}.")
 
     def _look_for_updates(self) -> None:
         if not self._demo and self._accepted() and updates.can_install() and self._update_choices()["check"]:
@@ -209,7 +237,7 @@ class Controller(QObject):
 
     @Slot()
     def checkUpdates(self) -> None:
-        if self._checking or self._demo:
+        if self._checking or self._fetching or self._demo:
             return
         self._checking = True
         self.updatesChanged.emit()
@@ -224,21 +252,62 @@ class Controller(QObject):
 
     def _on_checked(self, releases, problem: str) -> None:
         self._checking = False
-        if releases is not None:
+        if releases is None:
+            self._again.start()
+        else:
             self._releases = releases
         newest = updates.summary(self._releases, "")["newest"]
         self._update_text = problem or (f"Version {newest} is available." if newest else "You have the newest version.")
         self.updatesChanged.emit()
+        self._download_ahead()
+
+    def _download_ahead(self) -> None:
+        """Fetch a new version in the background, so that only the restart is left. Backups go on meanwhile."""
+        choices = self._update_choices()
+        found = updates.summary(self._releases, choices["skip"])
+        if not (found["announce"] and choices["check"] and choices["download"] and updates.can_install()) or self._fetching or self._busy == "update":
+            return
+        release = next(r for r in self._releases if r.version == found["newest"])
+        self._fetching, self._percent = True, 0
+        self.updatesChanged.emit()
+
+        def run() -> None:
+            try:
+                updates.download(release, lambda _, at, of: self._fetching_at.emit(at * 100 // of if of else 0))
+                self._fetched.emit(release.version, "")
+            except (SourceError, OSError) as exc:
+                self._fetched.emit(release.version, str(exc))
+
+        threading.Thread(target=run, daemon=True, name="download").start()
+
+    def _on_fetching(self, percent: int) -> None:
+        if percent != self._percent:
+            self._percent = percent
+            self.updatesChanged.emit()
+
+    def _on_fetched(self, version: str, problem: str) -> None:
+        self._fetching = False
+        if problem:
+            self._again.start()
+        else:
+            self._update_text = f"Version {version} is downloaded and ready to install."
+        self.updatesChanged.emit()
 
     @Slot(bool)
     def setUpdateCheck(self, on: bool) -> None:
-        write_json(app_home() / "updates.json", self._update_choices() | {"check": on})
+        self._choose(check=on)
         self.updatesChanged.emit()
+
+    @Slot(bool)
+    def setAutoDownload(self, on: bool) -> None:
+        self._choose(download=on)
+        self.updatesChanged.emit()
+        self._download_ahead()
 
     @Slot(str)
     def installVersion(self, version: str) -> None:
         release = next((r for r in self._releases if r.version == version), None)
-        if not release or not updates.can_install():
+        if not release or not updates.can_install() or self._fetching:
             return
 
         def then(installer: Path) -> None:
@@ -248,7 +317,7 @@ class Controller(QObject):
                 self.said.emit("bad", engine.friendly(exc))
                 return
             if updates.number(version) < updates.number(__version__):  # do not offer it again at once
-                write_json(app_home() / "updates.json", self._update_choices() | {"skip": self._releases[0].version})
+                self._choose(skip=self._releases[0].version)
             QGuiApplication.quit()
 
         self._work("update", lambda: updates.download(release, self._progress.emit), then)

@@ -1,6 +1,6 @@
 # İstifadə şərtləri və məxfilik
 
-Versiya 1 · 24 dekabr 2026
+Versiya 2 · 25 dekabr 2026
 
 **Qısaca:** Seyf sizin haqqınızda heç bir məlumat toplamır. Hər şey sizin kompüterinizdə, sizin açarlarınızla baş verir. Buna görə məlumatlara, parola və nəticəyə görə məsuliyyət də sizindir. Seyf pulsuz və açıq mənbəlidir, heç bir zəmanət verilmir.
 
@@ -21,7 +21,7 @@ Seyf internetdə yalnız bunlara qoşulur:
 
 - **Sizin bazanıza və fayl saxlancınıza.** Məlumatı oxumaq üçün. Bərpa zamanı isə göstərdiyiniz yeni yerə yazmaq üçün.
 - **Sizin bulud nüsxənizə,** əgər onu özünüz qurmusunuzsa. Ora yalnız şifrələnmiş fayllar gedir.
-- **GitHub-a.** Yeni versiyanı soruşmaq və icazənizlə endirmək üçün. GitHub hər sayt kimi IP ünvanınızı görür. Bu yoxlamanı ayarlardan söndürmək olar.
+- **GitHub-a.** Yeni versiyanı soruşmaq və arxa planda endirmək üçün. O, yalnız siz razı olanda quraşdırılır. GitHub-a qoşulmaq alınmasa, Seyf hər 15 dəqiqədən bir yenidən cəhd edir. GitHub hər sayt kimi IP ünvanınızı görür. Endirməni və ya yoxlamanı da ayarlardan söndürmək olar.
 
 Bu xidmətlərin öz qaydaları var, Seyf onlara cavabdeh deyil. GitHub müəllifə yalnız ümumi endirmə sayını göstərir.
 

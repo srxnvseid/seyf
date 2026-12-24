@@ -1,6 +1,6 @@
 # Terms of use and privacy
 
-Version 1 · 24 December 2026
+Version 2 · 25 December 2026
 
 **In short:** Seyf collects nothing about you. Everything happens on your PC, with your keys. That is why the responsibility for the data, the passphrase and the result is yours too. Seyf is free and open source, and comes without any warranty.
 
@@ -21,7 +21,7 @@ On the internet, Seyf only connects to:
 
 - **Your database and file storage.** To read the data. During a restore, to write to the new place you name.
 - **Your cloud copy,** if you set one up. Only encrypted files go there.
-- **GitHub.** To ask for a new version, and to download it when you say so. Like every website, GitHub sees your IP address. You can turn this check off in Settings.
+- **GitHub.** To ask for a new version, and to download it in the background. It is only installed when you say so. If GitHub cannot be reached, Seyf tries again every 15 minutes. Like every website, GitHub sees your IP address. You can turn off the download, or the check too, in Settings.
 
 These services have their own rules, and Seyf is not responsible for them. GitHub only shows the author the total number of downloads.
 

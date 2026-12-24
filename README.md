@@ -59,7 +59,7 @@ Not yet: SQL Server, Oracle, and storage without S3 such as Cloudflare Images or
 - **Does not lock you in.** Files are in the open [age](https://age-encryption.org) format, and the database copy is
   what the database's own tools read: a `pg_dump` file or an SQL script. You can open both without Seyf.
 - **Optional cloud copy** to R2, S3 or B2. It is encrypted before it leaves your PC.
-- **Updates, and going back.** The installed app tells you about a new version and installs it when you say so. If it does
+- **Updates, and going back.** The installed app downloads a new version in the background and installs it when you say so. If it does
   not work for you, Settings takes you back to an earlier one.
 
 ## Privacy: Seyf collects nothing
@@ -71,7 +71,7 @@ passphrase or your keys. Seyf only connects to:
 |---|---|
 | Your database and file storage | To read them. During a restore, to write to the new place you name |
 | Your cloud copy, if you set one up | Only encrypted files go there |
-| GitHub | To ask for new versions. GitHub sees your IP address, as every website does. You can turn this off |
+| GitHub | To ask for new versions and download them. GitHub sees your IP address, as every website does. You can turn this off |
 
 ### How your data is protected on your PC
 
