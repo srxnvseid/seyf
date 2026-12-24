@@ -2,7 +2,7 @@
 <h1 align="center">Seyf</h1>
 <p align="center"><b>Encrypted backups of your database and its files, on your own PC.</b><br>
 PostgreSQL · MySQL and MariaDB · SQLite · Cloudflare D1 · Supabase<br>
-English · <a href="README.az.md">Azərbaycanca</a></p>
+English · <a href="README.az.md">Azərbaycanca</a> · <a href="README.ru.md">Русский</a></p>
 
 Seyf is a Windows app that copies your database, and the photos and documents that belong to it, to a folder you
 choose. It encrypts everything, checks it, and can put it all back into a new database. *Seyf* is the Azerbaijani

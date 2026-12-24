@@ -2,7 +2,7 @@
 <h1 align="center">Seyf</h1>
 <p align="center"><b>Verilənlər bazanızın və ona aid faylların şifrələnmiş ehtiyat nüsxəsi, öz kompüterinizdə.</b><br>
 PostgreSQL · MySQL və MariaDB · SQLite · Cloudflare D1 · Supabase<br>
-<a href="README.md">English</a> · Azərbaycanca</p>
+<a href="README.md">English</a> · Azərbaycanca · <a href="README.ru.md">Русский</a></p>
 
 Bir səhv `DELETE`, bir oğurlanmış parol və ya bağlanmış bir hesab illərin işini silə bilər.
 
